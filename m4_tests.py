@@ -1,0 +1,519 @@
+"""Unit and integration tests for Milestone 4 (m4_eval.py) and live demo (demo.py)."""
+
+from __future__ import annotations
+
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import cv2
+import numpy as np
+
+from demo import RealtimeRPPGTracker, annotate_demo_frame, run_webcam_demo
+from m2_tests import build_mock_face_landmarks
+from m4_eval import (
+    bootstrap_ci,
+    bootstrap_subject_metric,
+    compute_corneal_iou_ncc,
+    compute_eye_aspect_ratio,
+    compute_saved_milestone_bootstraps,
+    extract_eye_crop,
+    generate_m4_plots,
+    load_ubfc_dataset2_ground_truth,
+    reencode_h264_bitrate,
+    run_bitrate_sweep,
+    run_corneal_study,
+    track_video_landmarks,
+)
+
+
+def _landmarks_with_eyes_and_irises(ear_scale: float = 1.0) -> list:
+    """Build 478 normalized landmarks including explicit left/right eye + iris clusters."""
+    coords = np.zeros((478, 2), dtype=np.float64)
+    # Fill base 468 from shared test fixture
+    base = build_mock_face_landmarks()
+    for i, pt in enumerate(base[:468]):
+        coords[i] = [pt.x, pt.y]
+
+    # Subject right eye centered around (0.35, 0.42), width=0.08
+    dy = 0.015 * ear_scale
+    coords[33] = [0.31, 0.42]
+    coords[133] = [0.39, 0.42]
+    coords[160] = [0.33, 0.42 - dy]
+    coords[158] = [0.37, 0.42 - dy]
+    coords[153] = [0.37, 0.42 + dy]
+    coords[144] = [0.33, 0.42 + dy]
+    # Subject left eye centered around (0.65, 0.42), width=0.08
+    coords[362] = [0.61, 0.42]
+    coords[263] = [0.69, 0.42]
+    coords[385] = [0.63, 0.42 - dy]
+    coords[387] = [0.67, 0.42 - dy]
+    coords[373] = [0.67, 0.42 + dy]
+    coords[380] = [0.63, 0.42 + dy]
+
+    # Iris clusters (~0.04 normalized width -> ~13px at 320px width)
+    for center, r_pts in ((0.35, (468, 469, 470, 471, 472)), (0.65, (473, 474, 475, 476, 477))):
+        coords[r_pts[0]] = [center, 0.42]
+        coords[r_pts[1]] = [center + 0.02, 0.42]
+        coords[r_pts[2]] = [center, 0.40]
+        coords[r_pts[3]] = [center - 0.02, 0.42]
+        coords[r_pts[4]] = [center, 0.44]
+
+    return [SimpleNamespace(x=float(x), y=float(y), z=0.0) for x, y in coords]
+
+
+class TestBootstrappingAndValidation(unittest.TestCase):
+
+    def test_bootstrap_ci_and_subject_grouping(self):
+        vals = np.array([2.1, 2.5, 3.0, 3.4, 2.8, 3.1], dtype=np.float64)
+        res = bootstrap_ci(vals, n_boot=500, ci=0.95, seed=42)
+        self.assertAlmostEqual(res["point_estimate"], float(np.mean(vals)))
+        self.assertLessEqual(res["ci_low"], res["point_estimate"])
+        self.assertGreaterEqual(res["ci_high"], res["point_estimate"])
+        self.assertEqual(res["n_units"], 6)
+
+        with self.assertRaises(ValueError):
+            bootstrap_ci(np.array([1.0, np.nan]), n_boot=100)
+        with self.assertRaises(ValueError):
+            bootstrap_ci(vals, ci=1.5)
+
+        # Subject-grouped bootstrap with degenerate single-class guards
+        units = ["u1", "u1", "u2", "u2", "u3", "u3", "u4", "u4"]
+        items = [0.0, 0.2, 0.8, 0.9, 0.1, 0.3, 0.7, 0.95]
+        s_res = bootstrap_subject_metric(
+            units,
+            items,
+            lambda seq: float(np.mean(seq)),
+            n_boot=300,
+            seed=7,
+        )
+        self.assertEqual(s_res["n_units"], 4)
+        self.assertEqual(s_res["n_items"], 8)
+        self.assertLess(s_res["ci_low"], s_res["ci_high"])
+
+    def test_compute_saved_milestone_bootstraps(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            m3_path = Path(tmpdir) / "m3_results.json"
+            clean_vpreds = []
+            video_meta = {}
+            tp_clips = []
+            for i in range(1, 11):
+                sid = f"S{i:02d}"
+                tid = f"T{i:02d}"
+                r_vid = f"orig/{sid}__scene"
+                f_vid = f"fake/{tid}_{sid}__scene__TAG"
+                clean_p_real = 0.20 + 0.02 * (i % 3)
+                clean_p_fake = 0.80 + 0.01 * (i % 3)
+                clean_vpreds.extend([
+                    {"video_id": r_vid, "true_label": 0, "pred_label": 0, "mean_prob": clean_p_real},
+                    {"video_id": f_vid, "true_label": 1, "pred_label": 1, "mean_prob": clean_p_fake},
+                ])
+                video_meta[r_vid] = {"source_id": sid, "target_id": sid, "label": 0}
+                video_meta[f_vid] = {"source_id": sid, "target_id": tid, "label": 1}
+                tp_clips.append({
+                    "video_id": f_vid,
+                    "clean_prob": clean_p_fake,
+                    "attacked_prob": 0.12 if i <= 6 else 0.72,
+                    "prob_drop": clean_p_fake - (0.12 if i <= 6 else 0.72),
+                    "bypassed": i <= 6,
+                    "mean_psnr_db": 54.0,
+                })
+
+            m3_path.write_text(
+                json.dumps({"variants": {"variant_b": {"mean_psnr_db": 54.0, "clips": tp_clips}}}),
+                encoding="utf-8",
+            )
+            bundle = {"clean_video_predictions": clean_vpreds, "video_meta": video_meta}
+            boot = compute_saved_milestone_bootstraps(bundle, m3_path, n_boot=200, seed=42)
+
+            self.assertAlmostEqual(boot["m2"]["video_roc_auc_ci"]["point_estimate"], 1.0)
+            self.assertAlmostEqual(boot["m3"]["variant_b"]["bypass_rate_ci"]["point_estimate"], 0.6)
+            self.assertGreater(boot["m3"]["variant_b"]["auc_drop_ci"]["point_estimate"], 0.0)
+
+
+class TestCornealSpecularReflection(unittest.TestCase):
+
+    def test_ear_and_bilateral_iou_ncc_symmetry(self):
+        open_eye = np.array([[0, 0], [1, 2], [2, 2], [3, 0], [2, -2], [1, -2]], dtype=np.float64)
+        closed_eye = np.array([[0, 0], [1, 0.1], [2, 0.1], [3, 0], [2, -0.1], [1, -0.1]], dtype=np.float64)
+        self.assertGreater(compute_eye_aspect_ratio(open_eye), 0.30)
+        self.assertLess(compute_eye_aspect_ratio(closed_eye), 0.10)
+
+        with self.assertRaises(ValueError):
+            compute_eye_aspect_ratio(np.zeros((4, 2)))
+
+        # Symmetric bilateral glints vs mismatched glints
+        left = np.full((32, 32), 60.0, dtype=np.float64)
+        right_sym = np.full((32, 32), 60.0, dtype=np.float64)
+        right_bad = np.full((32, 32), 60.0, dtype=np.float64)
+        left[10:15, 8:13] = 245.0
+        right_sym[10:15, 19:24] = 245.0  # Exact horizontal mirror of 8:13 across width 32
+        right_bad[24:29, 4:9] = 245.0
+
+        sym = compute_corneal_iou_ncc(left, right_sym)
+        bad = compute_corneal_iou_ncc(left, right_bad)
+        flat = compute_corneal_iou_ncc(np.full((32, 32), 120.0), np.full((32, 32), 120.0))
+
+        self.assertGreater(sym["iou"], 0.99)
+        self.assertGreater(sym["ncc"], 0.99)
+        self.assertEqual(bad["iou"], 0.0)
+        self.assertLess(bad["ncc"], 0.1)
+        self.assertEqual(flat["iou"], 0.0)
+        self.assertEqual(flat["ncc"], 0.0)
+
+    def test_run_corneal_study_with_blink_filter(self):
+        open_lm = _landmarks_with_eyes_and_irises(ear_scale=1.0)
+        blink_lm = _landmarks_with_eyes_and_irises(ear_scale=0.1)
+
+        class BlinkAwareLandmarker:
+            def __init__(self):
+                self.calls = 0
+
+            def detect_for_video(self, mp_image, timestamp_ms):
+                idx = self.calls
+                self.calls += 1
+                return SimpleNamespace(face_landmarks=[blink_lm if idx == 0 else open_lm])
+
+            def close(self):
+                pass
+
+        fake_mp = SimpleNamespace(
+            Image=lambda image_format, data: data,
+            ImageFormat=SimpleNamespace(SRGB=1),
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            dfd_dir = root / "dfd_dataset"
+            orig_dir = dfd_dir / "DFD_original sequences"
+            fake_dir = dfd_dir / "DFD_manipulated_sequences" / "DFD_manipulated_sequences"
+            orig_dir.mkdir(parents=True)
+            fake_dir.mkdir(parents=True)
+            model_path = root / "dummy.task"
+            model_path.write_bytes(b"model")
+
+            def write_eye_clip(path: Path, is_fake: bool):
+                w = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 25.0, (320, 240))
+                self.assertTrue(w.isOpened())
+                try:
+                    for _ in range(4):
+                        frame = np.full((240, 320, 3), (70, 70, 70), dtype=np.uint8)
+                        # Draw bright mirrored corneal glint for real; asymmetric glint for fake
+                        cv2.circle(frame, (int(0.35 * 320) - 2, int(0.42 * 240) - 2), 2, (250, 250, 250), -1)
+                        rx = int(0.65 * 320) + (2 if not is_fake else -6)
+                        ry = int(0.42 * 240) + (-2 if not is_fake else 5)
+                        cv2.circle(frame, (rx, ry), 2, (250, 250, 250), -1)
+                        w.write(frame)
+                finally:
+                    w.release()
+
+            actors = [f"{i:02d}" for i in range(1, 13)]
+            for idx, actor in enumerate(actors):
+                other = actors[idx ^ 1]
+                write_eye_clip(orig_dir / f"{actor}__talking_angry_couch.avi", is_fake=False)
+                write_eye_clip(fake_dir / f"{actor}_{other}__talking_angry_couch__TAG.avi", is_fake=True)
+
+            out_json = root / "corneal.json"
+            with (
+                patch.dict(sys.modules, {"mediapipe": fake_mp}),
+                patch("m4_eval.create_face_landmarker", side_effect=lambda *a, **kw: BlinkAwareLandmarker()),
+                redirect_stdout(io.StringIO()),
+            ):
+                res = run_corneal_study(
+                    dataset_root=str(dfd_dir),
+                    model_path=str(model_path),
+                    results_path=str(out_json),
+                    max_pairs=6,
+                    max_frames_per_clip=4,
+                    ear_threshold=0.20,
+                    n_boot=100,
+                    seed=42,
+                )
+
+            self.assertEqual(res["num_evaluated"], 12)
+            # Frame 0 (blink) skipped out of 4 => 3/4 = 0.75 open-eye fraction
+            self.assertAlmostEqual(res["mean_open_eye_fraction"], 0.75, places=3)
+            self.assertFalse(res["negative_result"])
+            self.assertGreater(res["ncc_roc_auc"], 0.85)
+            self.assertTrue(out_json.is_file())
+
+
+class TestBitrateWindowAndPlots(unittest.TestCase):
+
+    def test_reencode_h264_landmark_cache_and_plots(self):
+        landmarks_frame = _landmarks_with_eyes_and_irises()
+
+        class StaticLandmarker:
+            def detect_for_video(self, mp_image, timestamp_ms):
+                return SimpleNamespace(face_landmarks=[landmarks_frame])
+
+            def close(self):
+                pass
+
+        fake_mp = SimpleNamespace(
+            Image=lambda image_format, data: data,
+            ImageFormat=SimpleNamespace(SRGB=1),
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            model_path = root / "dummy.task"
+            model_path.write_bytes(b"model")
+            in_avi = root / "test_in.avi"
+            writer = cv2.VideoWriter(str(in_avi), cv2.VideoWriter_fourcc(*"MJPG"), 30.0, (320, 240))
+            self.assertTrue(writer.isOpened())
+            try:
+                rng = np.random.default_rng(1)
+                for _ in range(30):
+                    # High-entropy textured frame ensures bitrate delta reflects in MP4 size
+                    frame = rng.integers(60, 200, size=(240, 320, 3), dtype=np.uint8)
+                    writer.write(frame)
+            finally:
+                writer.release()
+
+            hi_mp4 = root / "enc_hi.mp4"
+            lo_mp4 = root / "enc_lo.mp4"
+            hi_info = reencode_h264_bitrate(in_avi, hi_mp4, bitrate_kbps=2500, target_height=240, preset="ultrafast")
+            lo_info = reencode_h264_bitrate(in_avi, lo_mp4, bitrate_kbps=200, target_height=240, preset="ultrafast")
+            self.assertTrue(hi_mp4.is_file() and lo_mp4.is_file())
+            self.assertGreater(hi_info["size_bytes"], lo_info["size_bytes"])
+
+            with (
+                patch.dict(sys.modules, {"mediapipe": fake_mp}),
+                patch("m4_eval.create_face_landmarker", return_value=StaticLandmarker()),
+            ):
+                coords_1, fps_1 = track_video_landmarks(
+                    in_avi, model_path, cache_dir=str(root / "lm_cache"), max_seconds=1.0, target_height=240
+                )
+            # Second call hits .npz cache with zero MediaPipe dependency
+            coords_2, fps_2 = track_video_landmarks(
+                in_avi, model_path, cache_dir=str(root / "lm_cache"), max_seconds=1.0, target_height=240
+            )
+            self.assertEqual(len(coords_1), len(coords_2))
+            self.assertAlmostEqual(fps_1, fps_2)
+            np.testing.assert_allclose(coords_1[0], coords_2[0], atol=1e-5)
+
+            # Dataset 2 ground-truth parser check
+            gt2 = root / "ground_truth.txt"
+            gt2.write_text("0.1 0.2 0.3\n70.0 71.0 72.0\n1.0 2.0 3.0\n", encoding="utf-8")
+            ts2, hr2 = load_ubfc_dataset2_ground_truth(gt2)
+            np.testing.assert_allclose(ts2, [0.0, 1.0, 2.0])
+            np.testing.assert_allclose(hr2, [70.0, 71.0, 72.0])
+
+            # Plot rendering check across all 5 M1-M4 figures
+            synthetic_summary = {
+                "ubfc": {
+                    "windows": {
+                        "15s": {
+                            "methods": {
+                                "Green": {"point_estimate": 5.4, "ci_low": 3.5, "ci_high": 7.4},
+                                "CHROM": {"point_estimate": 3.1, "ci_low": 2.0, "ci_high": 4.2},
+                                "POS": {"point_estimate": 2.7, "ci_low": 1.8, "ci_high": 3.6},
+                            }
+                        }
+                    }
+                },
+                "bootstraps": {
+                    "m2": {"video_roc_auc_ci": {"point_estimate": 0.67, "ci_low": 0.58, "ci_high": 0.76}},
+                    "m3": {
+                        "variant_a": {"attacked_roc_auc_ci": {"point_estimate": 0.61, "ci_low": 0.52, "ci_high": 0.70}},
+                        "variant_b": {"attacked_roc_auc_ci": {"point_estimate": 0.60, "ci_low": 0.51, "ci_high": 0.69}},
+                        "variant_c": {"attacked_roc_auc_ci": {"point_estimate": 0.59, "ci_low": 0.50, "ci_high": 0.68}},
+                    },
+                },
+                "bitrate_sweep": {
+                    "bitrates": {
+                        "4000": {"bitrate_kbps": 4000, "roc_auc": 0.67, "false_positive_rate": 0.35},
+                        "1000": {"bitrate_kbps": 1000, "roc_auc": 0.62, "false_positive_rate": 0.42},
+                        "250": {"bitrate_kbps": 250, "roc_auc": 0.53, "false_positive_rate": 0.55},
+                    }
+                },
+                "window_sweep": {
+                    "windows": {
+                        "10s": {"window_sec": 10.0, "fft_bin_resolution_bpm": 6.0, "video_roc_auc": 0.67},
+                        "30s": {"window_sec": 30.0, "fft_bin_resolution_bpm": 2.0, "video_roc_auc": 0.64},
+                    }
+                },
+                "corneal_study": {
+                    "iou_roc_auc": 0.52,
+                    "ncc_roc_auc": 0.51,
+                    "real_iou_ci": {"point_estimate": 0.11},
+                    "fake_iou_ci": {"point_estimate": 0.10},
+                    "real_ncc_ci": {"point_estimate": 0.25},
+                    "fake_ncc_ci": {"point_estimate": 0.24},
+                },
+            }
+            m2_mock = {
+                "models": {
+                    "coherence_logreg": {"video_roc_auc": 0.5516},
+                    "coherence_sync_logreg": {"video_roc_auc": 0.6247},
+                    "coherence_plus_pivot_logreg": {"video_roc_auc": 0.6685},
+                }
+            }
+            figs = generate_m4_plots(synthetic_summary, figures_dir=root / "figs", m2_results=m2_mock)
+            self.assertEqual(len(figs), 5)
+            for p_str in figs.values():
+                self.assertGreater(Path(p_str).stat().st_size, 1000)
+
+    def test_run_bitrate_sweep_end_to_end_frozen_oof(self):
+        landmarks_frame = _landmarks_with_eyes_and_irises()
+
+        class StaticLandmarker:
+            def detect_for_video(self, mp_image, timestamp_ms):
+                return SimpleNamespace(face_landmarks=[landmarks_frame])
+
+            def close(self):
+                pass
+
+        fake_mp = SimpleNamespace(
+            Image=lambda image_format, data: data,
+            ImageFormat=SimpleNamespace(SRGB=1),
+        )
+
+        class DummyModel:
+            def predict_proba(self, X):
+                p_fake = np.clip(0.8 - 0.5 * X[:, 0], 0.05, 0.95)
+                return np.column_stack([1.0 - p_fake, p_fake])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            model_path = root / "dummy.task"
+            model_path.write_bytes(b"model")
+
+            fps = 30.0
+            n_frames = 330  # 11s -> yields 10s M2 analysis window
+            t = np.arange(n_frames, dtype=np.float64) / fps
+            clips = []
+            for idx, (sid, tid, lbl) in enumerate([("01", "01", 0), ("02", "01", 1), ("03", "03", 0), ("04", "03", 1)]):
+                vid_file = root / f"clip_{idx}.avi"
+                w = cv2.VideoWriter(str(vid_file), cv2.VideoWriter_fourcc(*"MJPG"), fps, (160, 120))
+                self.assertTrue(w.isOpened())
+                try:
+                    sig = 3.0 * np.sin(2.0 * np.pi * 1.2 * t) if lbl == 0 else np.zeros(n_frames)
+                    for k in range(n_frames):
+                        val = int(np.clip(140.0 + sig[k], 20, 235))
+                        frame = np.full((120, 160, 3), (110, val, 150), dtype=np.uint8)
+                        w.write(frame)
+                finally:
+                    w.release()
+                clips.append({
+                    "video_id": f"clip_{idx}",
+                    "video_path": str(vid_file),
+                    "label": lbl,
+                    "source_id": sid,
+                    "target_id": tid,
+                })
+
+            video_to_fold = {c["video_id"]: idx % 2 for idx, c in enumerate(clips)}
+            res_json = root / "bitrate_res.json"
+            with (
+                patch.dict(sys.modules, {"mediapipe": fake_mp}),
+                patch("m4_eval.create_face_landmarker", side_effect=lambda *a, **kw: StaticLandmarker()),
+                redirect_stdout(io.StringIO()),
+            ):
+                sweep = run_bitrate_sweep(
+                    clips,
+                    bitrates_kbps=(2000, 300),
+                    model_path=str(model_path),
+                    fold_models=[DummyModel(), DummyModel()],
+                    video_to_fold=video_to_fold,
+                    landmark_cache_dir=str(root / "lm"),
+                    roi_cache_dir=str(root / "rois"),
+                    results_path=str(res_json),
+                    max_seconds=11.0,
+                    window_sec=10.0,
+                    step_sec=5.0,
+                    target_height=120,
+                    preset="ultrafast",
+                    n_boot=50,
+                    seed=42,
+                    resume=False,
+                )
+
+            self.assertEqual(sweep["evaluation_mode"], "frozen_oof")
+            self.assertEqual(sweep["bitrates"]["2000"]["num_videos"], 4)
+            self.assertEqual(sweep["bitrates"]["300"]["num_videos"], 4)
+            self.assertTrue(res_json.is_file())
+
+
+class TestRealtimeDemoTracker(unittest.TestCase):
+
+    def test_tracker_recovers_bpm_under_jittered_fps_and_renders_hud(self):
+        tracker = RealtimeRPPGTracker(
+            window_sec=10.0, min_seconds=6.0, update_interval_sec=0.5, target_fs=30.0, method="pos"
+        )
+        # Simulate webcam timing jitter (~23-31 Hz) at 75 BPM
+        rng = np.random.default_rng(99)
+        t = 0.0
+        target_hz = 75.0 / 60.0
+        state = None
+        while t < 10.0:
+            pulse = np.sin(2.0 * np.pi * target_hz * t)
+            # POS projection direction on skin (subtle green dominance)
+            rgb = np.array([150.0 + 0.3 * pulse, 130.0 + 1.0 * pulse, 110.0 + 0.2 * pulse])
+            state = tracker.update(t, rgb)
+            if t < 5.5:
+                self.assertEqual(state["status"], "buffering")
+            t += float(rng.uniform(0.032, 0.044))
+
+        self.assertIsNotNone(state)
+        self.assertEqual(state["status"], "ready")
+        self.assertLess(abs(state["bpm"] - 75.0), 5.0)
+        self.assertGreater(state["snr_db"], 0.0)
+
+        frame = np.zeros((240, 320, 3), dtype=np.uint8)
+        rendered = annotate_demo_frame(frame, None, state, method="pos", min_seconds=6.0)
+        self.assertEqual(rendered.shape, frame.shape)
+        self.assertGreater(int(rendered.sum()), 0)
+
+    def test_run_webcam_demo_plays_video_file_cleanly(self):
+        landmarks_frame = _landmarks_with_eyes_and_irises()
+
+        class StaticLandmarker:
+            def detect_for_video(self, mp_image, timestamp_ms):
+                return SimpleNamespace(face_landmarks=[landmarks_frame])
+
+            def close(self):
+                pass
+
+        fake_mp = SimpleNamespace(
+            Image=lambda image_format, data: data,
+            ImageFormat=SimpleNamespace(SRGB=1),
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            vid = root / "demo_in.avi"
+            model_path = root / "dummy.task"
+            model_path.write_bytes(b"model")
+            writer = cv2.VideoWriter(str(vid), cv2.VideoWriter_fourcc(*"MJPG"), 30.0, (320, 240))
+            self.assertTrue(writer.isOpened())
+            try:
+                bgr = np.full((240, 320, 3), (110, 140, 175), dtype=np.uint8)
+                for _ in range(15):
+                    writer.write(bgr)
+            finally:
+                writer.release()
+
+            shown_frames = []
+            with (
+                patch.dict(sys.modules, {"mediapipe": fake_mp}),
+                patch("demo.create_face_landmarker", return_value=StaticLandmarker()),
+                patch("cv2.imshow", side_effect=lambda title, img: shown_frames.append(img.shape)),
+                patch("cv2.waitKey", return_value=-1),
+                patch("cv2.destroyAllWindows"),
+                redirect_stdout(io.StringIO()),
+            ):
+                run_webcam_demo(video_path=str(vid), model_path=str(model_path), method="pos")
+
+            self.assertEqual(len(shown_frames), 15)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
