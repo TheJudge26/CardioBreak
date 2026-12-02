@@ -55,7 +55,7 @@ CARDIAC_BAND_HZ = (0.7, 3.0)
 RESIDUAL_BAND_LOW_HZ = 3.0
 RESIDUAL_BAND_HIGH_HZ = 14.0
 ROC_AUC_GATE = 0.65
-M2_CACHE_VERSION = 1
+M2_CACHE_VERSION = 2
 
 VIDEO_EXTENSIONS = {".mp4", ".avi", ".mkv", ".mov"}
 DFD_MANIPULATED_RE = re.compile(
@@ -383,6 +383,30 @@ def _build_greedy_disjoint_blocks(
     return actor_block
 
 
+def _scene_priority_score(scene: str) -> int:
+    """Prefer stationary/talking scenes over away-walking or pan scenes when subsampling."""
+    s = scene.lower()
+    if any(tok in s for tok in ("exit", "pan", "walking_down_street", "away", "surprised")):
+        return 0
+    if "walking" in s:
+        return 1
+    if any(
+        tok in s
+        for tok in (
+            "talking",
+            "still",
+            "couch",
+            "speech",
+            "secret",
+            "meeting",
+            "hugging",
+            "laughing",
+        )
+    ):
+        return 3
+    return 2
+
+
 def build_matched_dfd_pairs(
     clips: list[dict],
     max_pairs: int | None = 100,
@@ -474,13 +498,15 @@ def build_matched_dfd_pairs(
             "Unable to form matched real/fake pairs within identity-disjoint blocks."
         )
 
-    # Balance sampling across blocks / scenes via round-robin over buckets.
+    # Balance sampling across blocks and prioritize frontal/stationary scenes first.
     buckets = defaultdict(list)
     for real_clip, fake_clip, block_id in pair_candidates:
         buckets[block_id].append((real_clip, fake_clip))
 
     for b_id in buckets:
-        rng.shuffle(buckets[b_id])
+        buckets[b_id].sort(
+            key=lambda pair: (_scene_priority_score(pair[0]["scene"]), rng.random())
+        )
 
     ordered_pairs = []
     bucket_keys = sorted(buckets)
@@ -639,7 +665,8 @@ def _resolve_welch_params(n_samples: int, fs: float) -> tuple[int, int]:
     """Compute Welch Hann segment length ensuring >= 3 overlapping segments."""
     if not np.isfinite(fs) or fs <= 7.0:
         raise ValueError(f"Sampling frequency must be finite and > 7.0 Hz (got {fs})")
-    target_nperseg = max(16, int(round(4.0 * fs)))
+    target_sec = 3.0 if n_samples < int(round(9.0 * fs)) else 4.0
+    target_nperseg = max(16, int(round(target_sec * fs)))
     # At least 2 segments with 50% overlap -> >= 3 segments when n_samples >= 2 * nperseg.
     nperseg = max(16, min(target_nperseg, n_samples // 2))
     noverlap = nperseg // 2
@@ -798,35 +825,86 @@ def _clean_roi_window_rgb(
     return cleaned
 
 
-def extract_video_window_features(
-    roi_signals: dict,
-    window_sec: float = 10.0,
-    step_sec: float = 5.0,
-    min_valid_fraction: float = 0.75,
-):
-    """Slice one video's multi-ROI traces into windows and extract coherence + pivot features."""
-    fps = float(roi_signals["fps"])
-    if not np.isfinite(fps) or fps <= 7.0:
-        raise ValueError(f"Unsupported sampling rate for M2 coherence features: {fps}")
-
-    n_frames = min(len(roi_signals[name]) for name in ROI_NAMES)
-    win_samples = max(int(round(window_sec * fps)), int(round(6.0 * fps)))
-    step_samples = max(1, int(round(step_sec * fps)))
-
+def _build_window_starts(n_frames: int, win_samples: int, step_samples: int) -> tuple[list[int], int]:
+    """Return sliding window start offsets and resolved window length."""
     if n_frames < win_samples:
-        starts = [0] if n_frames >= max(64, int(round(4.0 * fps))) else []
-        win_len = n_frames
-    else:
-        starts = list(range(0, n_frames - win_samples + 1, step_samples))
-        last_start = n_frames - win_samples
-        if starts[-1] != last_start:
-            starts.append(last_start)
-        win_len = win_samples
+        return [0], n_frames
+    starts = list(range(0, n_frames - win_samples + 1, step_samples))
+    last_start = n_frames - win_samples
+    if starts[-1] != last_start:
+        starts.append(last_start)
+    return starts, win_samples
 
+
+def _compute_single_window_feature_rows(
+    cleaned_rois: dict[str, np.ndarray], fps: float
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Compute broadband POS coherence and pivot features for one cleaned window."""
     broadband_high_hz = min(RESIDUAL_BAND_HIGH_HZ, 0.45 * fps)
+    broadband_pulses = {}
+    cardiac_bpms = {}
+    try:
+        for name in ROI_NAMES:
+            pulse_bb = extract_pos(
+                cleaned_rois[name],
+                fs=fps,
+                win_sec=1.6,
+                low_hz=CARDIAC_BAND_HZ[0],
+                high_hz=broadband_high_hz,
+            )
+            broadband_pulses[name] = pulse_bb
+
+            pulse_cardiac = filter_rppg(
+                pulse_bb,
+                fs=fps,
+                low_hz=CARDIAC_BAND_HZ[0],
+                high_hz=CARDIAC_BAND_HZ[1],
+            )
+            cardiac_bpms[name] = (
+                estimate_bpm_fft(pulse_cardiac, fs=fps)
+                if np.std(pulse_cardiac) > 1e-12
+                else np.nan
+            )
+    except ValueError:
+        return None
+
+    coh_feats = np.concatenate(
+        [
+            compute_coherence_features(
+                broadband_pulses[r1], broadband_pulses[r2], fs=fps
+            )
+            for r1, r2 in ROI_PAIRS
+        ]
+    )
+    roi_pivots = np.concatenate(
+        [compute_spectral_pivot_features(broadband_pulses[r], fs=fps) for r in ROI_NAMES]
+    )
+    bpm_diffs = np.array(
+        [
+            abs(cardiac_bpms[r1] - cardiac_bpms[r2])
+            if np.isfinite(cardiac_bpms[r1]) and np.isfinite(cardiac_bpms[r2])
+            else 0.0
+            for r1, r2 in ROI_PAIRS
+        ],
+        dtype=np.float64,
+    )
+    piv_feats = np.concatenate([roi_pivots, bpm_diffs])
+
+    if not (np.all(np.isfinite(coh_feats)) and np.all(np.isfinite(piv_feats))):
+        return None
+    return coh_feats, piv_feats
+
+
+def _scan_windows_for_features(
+    roi_signals: dict,
+    starts: list[int],
+    win_len: int,
+    fps: float,
+    min_valid_fraction: float,
+):
+    """Evaluate candidate window intervals and keep valid multi-ROI feature vectors."""
     coherence_rows = []
     pivot_rows = []
-
     for start in starts:
         end = start + win_len
         cleaned_rois = {}
@@ -844,58 +922,49 @@ def extract_video_window_features(
         if not ok:
             continue
 
-        broadband_pulses = {}
-        cardiac_bpms = {}
-        try:
-            for name in ROI_NAMES:
-                pulse_bb = extract_pos(
-                    cleaned_rois[name],
-                    fs=fps,
-                    win_sec=1.6,
-                    low_hz=CARDIAC_BAND_HZ[0],
-                    high_hz=broadband_high_hz,
-                )
-                broadband_pulses[name] = pulse_bb
+        row_pair = _compute_single_window_feature_rows(cleaned_rois, fps)
+        if row_pair is not None:
+            coherence_rows.append(row_pair[0])
+            pivot_rows.append(row_pair[1])
 
-                pulse_cardiac = filter_rppg(
-                    pulse_bb,
-                    fs=fps,
-                    low_hz=CARDIAC_BAND_HZ[0],
-                    high_hz=CARDIAC_BAND_HZ[1],
-                )
-                if np.std(pulse_cardiac) > 1e-12:
-                    cardiac_bpms[name] = estimate_bpm_fft(pulse_cardiac, fs=fps)
-                else:
-                    cardiac_bpms[name] = np.nan
-        except ValueError:
-            continue
+    return coherence_rows, pivot_rows
 
-        coh_feats = np.concatenate(
-            [
-                compute_coherence_features(
-                    broadband_pulses[r1], broadband_pulses[r2], fs=fps
-                )
-                for r1, r2 in ROI_PAIRS
-            ]
+
+def extract_video_window_features(
+    roi_signals: dict,
+    window_sec: float = 8.0,
+    step_sec: float = 4.0,
+    min_valid_fraction: float = 0.65,
+):
+    """Slice one video's multi-ROI traces into windows and extract coherence + pivot features."""
+    fps = float(roi_signals["fps"])
+    if not np.isfinite(fps) or fps <= 7.0:
+        raise ValueError(f"Unsupported sampling rate for M2 coherence features: {fps}")
+
+    n_frames = min(len(roi_signals[name]) for name in ROI_NAMES)
+    min_clip_frames = max(64, int(round(4.0 * fps)))
+    if n_frames < min_clip_frames:
+        return (
+            np.empty((0, len(COHERENCE_FEATURE_NAMES)), dtype=np.float64),
+            np.empty((0, len(PIVOT_FEATURE_NAMES)), dtype=np.float64),
         )
 
-        roi_pivots = np.concatenate(
-            [compute_spectral_pivot_features(broadband_pulses[r], fs=fps) for r in ROI_NAMES]
-        )
-        bpm_diffs = np.array(
-            [
-                abs(cardiac_bpms[r1] - cardiac_bpms[r2])
-                if np.isfinite(cardiac_bpms[r1]) and np.isfinite(cardiac_bpms[r2])
-                else 0.0
-                for r1, r2 in ROI_PAIRS
-            ],
-            dtype=np.float64,
-        )
-        piv_feats = np.concatenate([roi_pivots, bpm_diffs])
+    win_samples = max(int(round(window_sec * fps)), int(round(6.0 * fps)))
+    step_samples = max(1, int(round(step_sec * fps)))
+    starts, win_len = _build_window_starts(n_frames, win_samples, step_samples)
 
-        if np.all(np.isfinite(coh_feats)) and np.all(np.isfinite(piv_feats)):
-            coherence_rows.append(coh_feats)
-            pivot_rows.append(piv_feats)
+    coherence_rows, pivot_rows = _scan_windows_for_features(
+        roi_signals, starts, win_len, fps, min_valid_fraction
+    )
+
+    # Fallback scan at 1.0s stride over 6s windows if coarse stride missed an isolated frontal segment.
+    if not coherence_rows:
+        fallback_win = min(n_frames, max(min_clip_frames, int(round(6.0 * fps))))
+        fine_step = max(1, int(round(1.0 * fps)))
+        fine_starts, fine_len = _build_window_starts(n_frames, fallback_win, fine_step)
+        coherence_rows, pivot_rows = _scan_windows_for_features(
+            roi_signals, fine_starts, fine_len, fps, min_valid_fraction
+        )
 
     if not coherence_rows:
         return (
@@ -1102,8 +1171,8 @@ def run_m2(
     results_path: str = "cache/m2_results.json",
     max_pairs: int | None = 100,
     max_seconds: float | None = 20.0,
-    window_sec: float = 10.0,
-    step_sec: float = 5.0,
+    window_sec: float = 8.0,
+    step_sec: float = 4.0,
     n_splits: int = 5,
     target_height: int | None = 720,
     seed: int = 42,
