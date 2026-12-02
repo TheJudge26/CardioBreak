@@ -581,6 +581,50 @@ def get_multi_roi_cache_path(
     return Path(cache_dir) / f"{v_path.stem}_{digest}.npz"
 
 
+def load_multi_roi_cache(cache_path: Path, video_size: int) -> dict | None:
+    """Load a validated multi-ROI signal cache entry, or return None on miss/mismatch."""
+    if not cache_path.is_file():
+        return None
+    try:
+        with np.load(cache_path, allow_pickle=False) as cached:
+            if (
+                int(cached["cache_version"].item()) == M2_CACHE_VERSION
+                and int(cached["video_size"].item()) == video_size
+            ):
+                return {
+                    "forehead": cached["forehead"].copy(),
+                    "left_cheek": cached["left_cheek"].copy(),
+                    "right_cheek": cached["right_cheek"].copy(),
+                    "fps": float(cached["fps"].item()),
+                    "num_frames": int(cached["num_frames"].item()),
+                    "from_cache": True,
+                }
+    except Exception:
+        return None
+    return None
+
+
+def save_multi_roi_cache(cache_path: Path, video_size: int, extracted: dict) -> None:
+    """Atomically persist multi-ROI RGB signals using the shared M2 cache schema."""
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = cache_path.with_name(f"{cache_path.stem}.tmp.npz")
+    try:
+        np.savez(
+            tmp_path,
+            cache_version=M2_CACHE_VERSION,
+            video_size=video_size,
+            forehead=extracted["forehead"],
+            left_cheek=extracted["left_cheek"],
+            right_cheek=extracted["right_cheek"],
+            fps=extracted["fps"],
+            num_frames=extracted["num_frames"],
+        )
+        tmp_path.replace(cache_path)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink()
+
+
 def get_multi_roi_video_signals(
     video_path: str | Path,
     model_path: str | Path,
@@ -590,6 +634,7 @@ def get_multi_roi_video_signals(
 ) -> dict:
     """Load cached multi-ROI RGB signals or extract and atomically cache them."""
     v_path = Path(video_path)
+    video_size = v_path.stat().st_size
     cache_path = get_multi_roi_cache_path(
         v_path,
         model_path,
@@ -598,23 +643,9 @@ def get_multi_roi_video_signals(
         max_seconds=max_seconds,
     )
 
-    if cache_path.is_file():
-        try:
-            with np.load(cache_path, allow_pickle=False) as cached:
-                if (
-                    int(cached["cache_version"].item()) == M2_CACHE_VERSION
-                    and int(cached["video_size"].item()) == v_path.stat().st_size
-                ):
-                    return {
-                        "forehead": cached["forehead"].copy(),
-                        "left_cheek": cached["left_cheek"].copy(),
-                        "right_cheek": cached["right_cheek"].copy(),
-                        "fps": float(cached["fps"].item()),
-                        "num_frames": int(cached["num_frames"].item()),
-                        "from_cache": True,
-                    }
-        except Exception:
-            pass
+    cached = load_multi_roi_cache(cache_path, video_size)
+    if cached is not None:
+        return cached
 
     cap = cv2.VideoCapture(str(v_path))
     if not cap.isOpened():
@@ -642,23 +673,7 @@ def get_multi_roi_video_signals(
         auto_download=True,
     )
 
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = cache_path.with_name(f"{cache_path.stem}.tmp.npz")
-    try:
-        np.savez(
-            tmp_path,
-            cache_version=M2_CACHE_VERSION,
-            video_size=v_path.stat().st_size,
-            forehead=extracted["forehead"],
-            left_cheek=extracted["left_cheek"],
-            right_cheek=extracted["right_cheek"],
-            fps=extracted["fps"],
-            num_frames=extracted["num_frames"],
-        )
-        tmp_path.replace(cache_path)
-    finally:
-        if tmp_path.exists():
-            tmp_path.unlink()
+    save_multi_roi_cache(cache_path, video_size, extracted)
 
     extracted["from_cache"] = False
     return extracted

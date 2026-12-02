@@ -24,6 +24,7 @@ import numpy as np
 from sklearn.metrics import roc_auc_score
 
 from m1_rppg import (
+    _extract_roi_rgb_means,
     calculate_lower_cheek_boundary,
     calculate_timestamp,
     create_face_landmarker,
@@ -43,7 +44,10 @@ from m2_detector import (
     build_matched_dfd_pairs,
     discover_dfd_dataset,
     extract_video_window_features,
+    get_multi_roi_cache_path,
     get_multi_roi_video_signals,
+    load_multi_roi_cache,
+    save_multi_roi_cache,
     split_by_connected_identities,
 )
 
@@ -389,6 +393,7 @@ def inject_variants_into_video(
     rgb_weights: tuple[float, float, float] = DEFAULT_HEMOGLOBIN_WEIGHTS,
     export_format: str = "ffv1",
     seed: int = 42,
+    coords_out: list[np.ndarray | None] | None = None,
 ) -> dict[str, dict]:
     """Inject one or more pulse variants in a single landmark pass and export losslessly."""
     import mediapipe as mp
@@ -452,6 +457,9 @@ def inject_variants_into_video(
     last_maps = None
 
     try:
+        if coords_out is not None:
+            coords_out.clear()
+
         landmarker = create_face_landmarker(model_path, auto_download=True, min_detection_confidence=0.35)
         for v, out_p in variant_outputs.items():
             writers[v] = _open_lossless_writer(Path(out_p), out_w, out_h, fps, export_format)
@@ -482,9 +490,13 @@ def inject_variants_into_video(
                 )
                 last_maps = alpha_maps
                 detected_frames += 1
+                if coords_out is not None:
+                    coords_out.append(smoothed.copy())
             else:
                 previous_coords = None
                 alpha_maps = last_maps
+                if coords_out is not None:
+                    coords_out.append(None)
 
             rgb_f64 = rgb_u8.astype(np.float64)
             for v in variant_keys:
@@ -689,6 +701,102 @@ def _fit_frozen_m2_fold_models(
     }
 
 
+def _extract_rois_from_video_with_coords(
+    video_path: str | Path,
+    model_path: str | Path,
+    cache_dir: str | Path,
+    tracked_coords: list[np.ndarray | None],
+    max_seconds: float | None = 15.0,
+    target_height: int | None = 720,
+) -> dict:
+    """Decode lossless attacked frames and extract multi-ROI RGB traces using tracked landmarks."""
+    v_path = Path(video_path)
+    video_size = v_path.stat().st_size
+    cache_path = get_multi_roi_cache_path(
+        v_path,
+        model_path,
+        cache_dir=cache_dir,
+        target_height=target_height,
+        max_seconds=max_seconds,
+    )
+
+    cached = load_multi_roi_cache(cache_path, video_size)
+    if cached is not None:
+        return cached
+
+    cap = cv2.VideoCapture(str(v_path))
+    if not cap.isOpened():
+        cap.release()
+        raise RuntimeError(f"Could not open video: {v_path}")
+
+    roi_names = ("forehead", "left_cheek", "right_cheek")
+    roi_traces = {name: [] for name in roi_names}
+    nan_vec = np.array([np.nan, np.nan, np.nan], dtype=np.float64)
+    frame_index = 0
+
+    try:
+        fps = float(cap.get(cv2.CAP_PROP_FPS))
+        if not np.isfinite(fps) or fps <= 0:
+            raise ValueError(f"Invalid video FPS for {v_path}: {fps}")
+
+        max_frames = (
+            max(1, int(round(max_seconds * fps)))
+            if max_seconds is not None and max_seconds > 0
+            else None
+        )
+
+        while max_frames is None or frame_index < max_frames:
+            ret, frame = cap.read()
+            if not ret:
+                break
+            if frame_index >= len(tracked_coords):
+                raise ValueError(
+                    f"tracked_coords length ({len(tracked_coords)}) is shorter than video frames in {v_path}"
+                )
+
+            if target_height is not None and frame.shape[0] > target_height:
+                scale = target_height / float(frame.shape[0])
+                new_width = max(1, int(round(frame.shape[1] * scale)))
+                frame = cv2.resize(frame, (new_width, target_height), interpolation=cv2.INTER_AREA)
+
+            coords = tracked_coords[frame_index]
+            frame_index += 1
+
+            if coords is None:
+                for name in roi_names:
+                    roi_traces[name].append(nan_vec)
+                continue
+
+            rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            height, width, _ = rgb_frame.shape
+            frame_means = _extract_roi_rgb_means(
+                rgb_frame,
+                coords,
+                width,
+                height,
+                include_forehead=True,
+                allow_partial=True,
+            )
+            for name in roi_names:
+                roi_traces[name].append(frame_means[name])
+    finally:
+        cap.release()
+
+    if frame_index == 0:
+        raise RuntimeError(f"No frames were processed for video: {v_path}")
+
+    extracted = {
+        "forehead": np.asarray(roi_traces["forehead"], dtype=np.float64),
+        "left_cheek": np.asarray(roi_traces["left_cheek"], dtype=np.float64),
+        "right_cheek": np.asarray(roi_traces["right_cheek"], dtype=np.float64),
+        "fps": fps,
+        "num_frames": frame_index,
+    }
+    save_multi_roi_cache(cache_path, video_size, extracted)
+    extracted["from_cache"] = False
+    return extracted
+
+
 def _score_attacked_video_oof(
     attacked_video_path: str,
     fold_model,
@@ -698,15 +806,26 @@ def _score_attacked_video_oof(
     step_sec: float,
     max_seconds: float | None,
     target_height: int | None,
+    tracked_coords: list[np.ndarray | None] | None = None,
 ) -> dict:
     """Re-extract M2 CHROM+PLV+Pivot features from an attacked clip and score via frozen OOF model."""
-    rois = get_multi_roi_video_signals(
-        attacked_video_path,
-        model_path,
-        cache_dir=cache_dir,
-        max_seconds=max_seconds,
-        target_height=target_height,
-    )
+    if tracked_coords:
+        rois = _extract_rois_from_video_with_coords(
+            attacked_video_path,
+            model_path,
+            cache_dir=cache_dir,
+            tracked_coords=tracked_coords,
+            max_seconds=max_seconds,
+            target_height=target_height,
+        )
+    else:
+        rois = get_multi_roi_video_signals(
+            attacked_video_path,
+            model_path,
+            cache_dir=cache_dir,
+            max_seconds=max_seconds,
+            target_height=target_height,
+        )
     x_c, x_p = extract_video_window_features(
         rois, window_sec=window_sec, step_sec=step_sec
     )
@@ -906,6 +1025,7 @@ def run_m3(
             }
             clip_bpm = float(bpm + ((clip_num * 5) % 21) - 10)  # 62..82 BPM spread
 
+            tracked_coords: list[np.ndarray | None] = []
             try:
                 inj_results = inject_variants_into_video(
                     clip_meta["video_path"],
@@ -917,6 +1037,7 @@ def run_m3(
                     target_height=target_height,
                     export_format="ffv1",
                     seed=seed + clip_num * 100,
+                    coords_out=tracked_coords,
                 )
             except Exception as exc:
                 for v in pending_variants:
@@ -939,6 +1060,7 @@ def run_m3(
                         step_sec=step_sec,
                         max_seconds=attack_max_seconds,
                         target_height=target_height,
+                        tracked_coords=tracked_coords,
                     )
                 except Exception as exc:
                     skipped_by_variant[v].append({"video_id": vid, "reason": str(exc)})
