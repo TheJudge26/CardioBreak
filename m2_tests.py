@@ -15,12 +15,14 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from m1_rppg import extract_multi_roi_rgb_signals, extract_video_rgb_signals
+from m1_rppg import extract_chrom, extract_multi_roi_rgb_signals, extract_video_rgb_signals
 from m2_detector import (
     COHERENCE_FEATURE_NAMES,
     PIVOT_FEATURE_NAMES,
+    SYNC_FEATURE_NAMES,
     build_matched_dfd_pairs,
     compute_coherence_features,
+    compute_cross_roi_sync_features,
     compute_spectral_pivot_features,
     discover_dfd_dataset,
     extract_video_window_features,
@@ -263,10 +265,31 @@ class TestWelchCoherenceAndPivotFeatures(unittest.TestCase):
         p_clean = compute_spectral_pivot_features(clean_pulse, fs=fs)
         p_noise = compute_spectral_pivot_features(white_noise, fs=fs)
 
-        self.assertEqual(p_clean.shape, (4,))
-        self.assertGreater(p_clean[0], p_noise[0])  # higher log-PSD ratio
-        self.assertLess(p_clean[1], p_noise[1])  # lower spectral entropy
-        self.assertGreater(p_clean[2], p_noise[2])  # higher PAPR
+        self.assertEqual(p_clean.shape, (7,))
+        self.assertGreater(p_clean[0], p_noise[0])  # stronger [0.7, 1.5] Hz band ratio
+        self.assertLess(p_clean[4], p_noise[4])     # lower cardiac spectral entropy
+        self.assertGreater(p_clean[5], p_noise[5])  # higher PAPR
+        self.assertLess(p_clean[6], p_noise[6])     # lower broadband entropy
+
+    def test_cross_roi_sync_and_broadband_chrom_preserve_residual_band(self):
+        fs = 30.0
+        t = np.arange(300, dtype=np.float64) / fs
+        rng = np.random.default_rng(55)
+        s1 = np.sin(2.0 * np.pi * 1.2 * t)
+        s2 = np.sin(2.0 * np.pi * 1.2 * t + 0.1)
+        synced = compute_cross_roi_sync_features(s1, s2, fs=fs)
+        uncorr = compute_cross_roi_sync_features(rng.normal(size=len(t)), rng.normal(size=len(t)), fs=fs)
+        self.assertEqual(synced.shape, (4,))
+        self.assertGreater(synced[0], 0.90)  # PLV
+        self.assertLess(uncorr[0], 0.45)
+
+        rgb = _synthesize_roi_pulse_video(duration_sec=10.0, fs=fs, is_fake=True, seed=5)["left_cheek"]
+        c_narrow = extract_chrom(rgb, fs=fs, low_hz=0.7, high_hz=3.0, filter_chrom_components=True)
+        c_broad = extract_chrom(rgb, fs=fs, low_hz=0.7, high_hz=12.0, filter_chrom_components=False)
+        freqs = np.fft.rfftfreq(len(c_narrow), 1.0 / fs)
+        hf_narrow = float(np.sum(np.abs(np.fft.rfft(c_narrow))[freqs > 3.5] ** 2))
+        hf_broad = float(np.sum(np.abs(np.fft.rfft(c_broad))[freqs > 3.5] ** 2))
+        self.assertGreater(hf_broad, hf_narrow * 10.0)
 
     def test_window_feature_extraction_interpolates_small_gaps_and_skips_dropout(self):
         real_rois = _synthesize_roi_pulse_video(duration_sec=22.0, fs=30.0, is_fake=False, seed=1)
@@ -276,7 +299,9 @@ class TestWelchCoherenceAndPivotFeatures(unittest.TestCase):
         real_rois["left_cheek"][-200:, :] = np.nan
 
         x_coh, x_piv = extract_video_window_features(real_rois, window_sec=10.0, step_sec=5.0)
-        self.assertEqual(x_coh.shape[1], len(COHERENCE_FEATURE_NAMES))
+        self.assertEqual(
+            x_coh.shape[1], len(COHERENCE_FEATURE_NAMES) + len(SYNC_FEATURE_NAMES)
+        )
         self.assertEqual(x_piv.shape[1], len(PIVOT_FEATURE_NAMES))
         self.assertGreaterEqual(len(x_coh), 2)
         self.assertEqual(len(x_coh), len(x_piv))

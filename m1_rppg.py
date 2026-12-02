@@ -402,7 +402,8 @@ def extract_chrom(
     fs: float = 30.0,
     win_sec: float = 1.6,
     low_hz: float = 0.7,
-    high_hz: float = 3.0
+    high_hz: float = 3.0,
+    filter_chrom_components: bool = True,
 ) -> np.ndarray:
 
     rgb_traces = validate_rgb_traces(rgb_traces, fs)
@@ -470,7 +471,10 @@ def extract_chrom(
         else:
             alpha = np.std(Xs_filtered) / std_Ys
 
-        window_pulse = Xs_filtered - alpha * Ys_filtered
+        if filter_chrom_components:
+            window_pulse = Xs_filtered - alpha * Ys_filtered
+        else:
+            window_pulse = Xs - alpha * Ys
 
         window_pulse -= np.mean(window_pulse)
 
