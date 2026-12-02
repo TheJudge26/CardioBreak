@@ -37,9 +37,8 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 
 from m1_rppg import (
-    estimate_bpm_fft,
+    extract_chrom,
     extract_multi_roi_rgb_signals,
-    extract_pos,
     filter_rppg,
 )
 
@@ -77,11 +76,25 @@ COHERENCE_FEATURE_NAMES = tuple(
     )
 )
 
+SYNC_FEATURE_NAMES = tuple(
+    f"{r1}_{r2}_{stat}"
+    for r1, r2 in ROI_PAIRS
+    for stat in ("plv", "xcorr_zero", "xcorr_max_signed", "xcorr_max_abs")
+)
+
 PIVOT_FEATURE_NAMES = tuple(
     f"{roi}_{stat}"
     for roi in ROI_NAMES
-    for stat in ("log_psd_ratio", "spectral_entropy", "papr", "cardiac_power_fraction")
-) + tuple(f"{r1}_{r2}_bpm_diff" for r1, r2 in ROI_PAIRS)
+    for stat in (
+        "band_ratio_0.7_1.5",
+        "band_ratio_1.5_3.0",
+        "band_ratio_3.0_6.0",
+        "band_ratio_6.0_14.0",
+        "cardiac_spectral_entropy",
+        "cardiac_papr",
+        "broadband_spectral_entropy",
+    )
+)
 
 
 # ============================================================
@@ -750,17 +763,45 @@ def compute_coherence_features(
     )
 
 
+def compute_cross_roi_sync_features(
+    sig1: np.ndarray, sig2: np.ndarray, fs: float = 30.0
+) -> np.ndarray:
+    """Compute cardiac-band phase locking (PLV) and lag-tolerant cross-correlation features."""
+    x = _validate_1d_finite_signal(sig1, "sig1")
+    y = _validate_1d_finite_signal(sig2, "sig2")
+    if len(x) != len(y):
+        raise ValueError("sig1 and sig2 must have equal length")
+
+    std_x = float(np.std(x))
+    std_y = float(np.std(y))
+    if std_x < 1e-12 or std_y < 1e-12:
+        return np.zeros(4, dtype=np.float64)
+
+    phase1 = np.angle(signal.hilbert(x))
+    phase2 = np.angle(signal.hilbert(y))
+    plv = float(np.abs(np.mean(np.exp(1j * (phase1 - phase2)))))
+
+    z1 = (x - np.mean(x)) / std_x
+    z2 = (y - np.mean(y)) / std_y
+    xc_zero = float(np.clip(np.mean(z1 * z2), -1.0, 1.0))
+
+    max_lag = min(len(x) - 1, max(1, int(round(0.4 * fs))))
+    mid = len(z1) - 1
+    xc_window = signal.correlate(z1, z2, mode="full")[mid - max_lag : mid + max_lag + 1] / len(z1)
+    xc_max_signed = float(np.clip(np.max(xc_window), -1.0, 1.0))
+    xc_max_abs = float(np.clip(np.max(np.abs(xc_window)), 0.0, 1.0))
+    return np.array([plv, xc_zero, xc_max_signed, xc_max_abs], dtype=np.float64)
+
+
 def compute_spectral_pivot_features(
     sig: np.ndarray, fs: float = 30.0
 ) -> np.ndarray:
-    """Compute fallback single-ROI spectral forensics features:
-    [log_psd_ratio, spectral_entropy, papr, cardiac_power_fraction].
-    """
+    """Compute multi-band 0.7-14 Hz log-PSD ratios, spectral entropy, and PAPR features."""
     x = _validate_1d_finite_signal(sig, "sig")
     nperseg, noverlap = _resolve_welch_params(len(x), fs)
 
     if np.std(x) < 1e-12:
-        return np.zeros(4, dtype=np.float64)
+        return np.zeros(7, dtype=np.float64)
 
     freqs, psd = signal.welch(
         x,
@@ -772,31 +813,42 @@ def compute_spectral_pivot_features(
     )
     psd = np.maximum(np.nan_to_num(psd, nan=0.0), 0.0)
 
-    cardiac_mask = (freqs >= CARDIAC_BAND_HZ[0]) & (freqs <= CARDIAC_BAND_HZ[1])
-    residual_high = min(RESIDUAL_BAND_HIGH_HZ, 0.45 * fs)
-    residual_mask = (freqs > RESIDUAL_BAND_LOW_HZ) & (freqs <= residual_high)
-
     eps = 1e-12
+    bb_hi = min(RESIDUAL_BAND_HIGH_HZ, 0.45 * fs)
+    bands = ((0.7, 1.5), (1.5, 3.0), (3.0, 6.0), (6.0, bb_hi))
+
+    total_mask = (freqs >= 0.7) & (freqs <= bb_hi)
+    total_psd = psd[total_mask] if np.any(total_mask) else np.array([0.0])
+    total_power = float(np.sum(total_psd)) + eps
+
+    band_ratios = []
+    for lo, hi in bands:
+        b_mask = (freqs >= lo) & (freqs <= hi) if lo < hi else np.zeros_like(freqs, dtype=bool)
+        b_power = float(np.sum(psd[b_mask])) if np.any(b_mask) else 0.0
+        band_ratios.append(float(np.log10((b_power + eps) / total_power)))
+
+    cardiac_mask = (freqs >= CARDIAC_BAND_HZ[0]) & (freqs <= CARDIAC_BAND_HZ[1])
     cardiac_psd = psd[cardiac_mask] if np.any(cardiac_mask) else np.array([0.0])
     cardiac_power = float(np.sum(cardiac_psd))
-    residual_power = float(np.sum(psd[residual_mask])) if np.any(residual_mask) else 0.0
-
-    log_psd_ratio = float(np.log10((cardiac_power + eps) / (residual_power + eps)))
 
     if cardiac_power > eps and len(cardiac_psd) > 1:
         probs = cardiac_psd / (cardiac_power + eps)
         probs = probs[probs > 0]
-        entropy = float(-np.sum(probs * np.log(probs)) / np.log(len(cardiac_psd)))
-        papr = float(np.log1p(np.max(cardiac_psd) / (np.mean(cardiac_psd) + eps)))
+        cardiac_entropy = float(-np.sum(probs * np.log(probs)) / np.log(len(cardiac_psd)))
+        cardiac_papr = float(np.log1p(np.max(cardiac_psd) / (np.mean(cardiac_psd) + eps)))
     else:
-        entropy = 1.0
-        papr = 0.0
+        cardiac_entropy = 1.0
+        cardiac_papr = 0.0
 
-    total_power = cardiac_power + residual_power
-    cardiac_power_fraction = float(cardiac_power / (total_power + eps))
+    if total_power > eps and len(total_psd) > 1:
+        probs_all = total_psd / total_power
+        probs_all = probs_all[probs_all > 0]
+        bb_entropy = float(-np.sum(probs_all * np.log(probs_all)) / np.log(len(total_psd)))
+    else:
+        bb_entropy = 1.0
 
     return np.array(
-        [log_psd_ratio, entropy, papr, cardiac_power_fraction], dtype=np.float64
+        band_ratios + [cardiac_entropy, cardiac_papr, bb_entropy], dtype=np.float64
     )
 
 
@@ -839,31 +891,27 @@ def _build_window_starts(n_frames: int, win_samples: int, step_samples: int) -> 
 def _compute_single_window_feature_rows(
     cleaned_rois: dict[str, np.ndarray], fps: float
 ) -> tuple[np.ndarray, np.ndarray] | None:
-    """Compute broadband POS coherence and pivot features for one cleaned window."""
+    """Compute CHROM coherence + PLV sync and multi-band spectral pivot features."""
     broadband_high_hz = min(RESIDUAL_BAND_HIGH_HZ, 0.45 * fps)
+    cardiac_pulses = {}
     broadband_pulses = {}
-    cardiac_bpms = {}
     try:
         for name in ROI_NAMES:
-            pulse_bb = extract_pos(
+            cardiac_pulses[name] = extract_chrom(
+                cleaned_rois[name],
+                fs=fps,
+                win_sec=1.6,
+                low_hz=CARDIAC_BAND_HZ[0],
+                high_hz=CARDIAC_BAND_HZ[1],
+                filter_chrom_components=True,
+            )
+            broadband_pulses[name] = extract_chrom(
                 cleaned_rois[name],
                 fs=fps,
                 win_sec=1.6,
                 low_hz=CARDIAC_BAND_HZ[0],
                 high_hz=broadband_high_hz,
-            )
-            broadband_pulses[name] = pulse_bb
-
-            pulse_cardiac = filter_rppg(
-                pulse_bb,
-                fs=fps,
-                low_hz=CARDIAC_BAND_HZ[0],
-                high_hz=CARDIAC_BAND_HZ[1],
-            )
-            cardiac_bpms[name] = (
-                estimate_bpm_fft(pulse_cardiac, fs=fps)
-                if np.std(pulse_cardiac) > 1e-12
-                else np.nan
+                filter_chrom_components=False,
             )
     except ValueError:
         return None
@@ -876,23 +924,22 @@ def _compute_single_window_feature_rows(
             for r1, r2 in ROI_PAIRS
         ]
     )
-    roi_pivots = np.concatenate(
+    sync_feats = np.concatenate(
+        [
+            compute_cross_roi_sync_features(
+                cardiac_pulses[r1], cardiac_pulses[r2], fs=fps
+            )
+            for r1, r2 in ROI_PAIRS
+        ]
+    )
+    piv_feats = np.concatenate(
         [compute_spectral_pivot_features(broadband_pulses[r], fs=fps) for r in ROI_NAMES]
     )
-    bpm_diffs = np.array(
-        [
-            abs(cardiac_bpms[r1] - cardiac_bpms[r2])
-            if np.isfinite(cardiac_bpms[r1]) and np.isfinite(cardiac_bpms[r2])
-            else 0.0
-            for r1, r2 in ROI_PAIRS
-        ],
-        dtype=np.float64,
-    )
-    piv_feats = np.concatenate([roi_pivots, bpm_diffs])
 
-    if not (np.all(np.isfinite(coh_feats)) and np.all(np.isfinite(piv_feats))):
+    coh_sync = np.concatenate([coh_feats, sync_feats])
+    if not (np.all(np.isfinite(coh_sync)) and np.all(np.isfinite(piv_feats))):
         return None
-    return coh_feats, piv_feats
+    return coh_sync, piv_feats
 
 
 def _scan_windows_for_features(
@@ -932,8 +979,8 @@ def _scan_windows_for_features(
 
 def extract_video_window_features(
     roi_signals: dict,
-    window_sec: float = 8.0,
-    step_sec: float = 4.0,
+    window_sec: float = 10.0,
+    step_sec: float = 5.0,
     min_valid_fraction: float = 0.65,
 ):
     """Slice one video's multi-ROI traces into windows and extract coherence + pivot features."""
@@ -943,9 +990,10 @@ def extract_video_window_features(
 
     n_frames = min(len(roi_signals[name]) for name in ROI_NAMES)
     min_clip_frames = max(64, int(round(4.0 * fps)))
+    n_coh_sync = len(COHERENCE_FEATURE_NAMES) + len(SYNC_FEATURE_NAMES)
     if n_frames < min_clip_frames:
         return (
-            np.empty((0, len(COHERENCE_FEATURE_NAMES)), dtype=np.float64),
+            np.empty((0, n_coh_sync), dtype=np.float64),
             np.empty((0, len(PIVOT_FEATURE_NAMES)), dtype=np.float64),
         )
 
@@ -968,7 +1016,7 @@ def extract_video_window_features(
 
     if not coherence_rows:
         return (
-            np.empty((0, len(COHERENCE_FEATURE_NAMES)), dtype=np.float64),
+            np.empty((0, n_coh_sync), dtype=np.float64),
             np.empty((0, len(PIVOT_FEATURE_NAMES)), dtype=np.float64),
         )
 
@@ -985,7 +1033,7 @@ def _build_classifier_pipeline(model_type: str, seed: int) -> Pipeline:
     kind = model_type.lower().strip()
     if kind in ("logreg", "logistic_regression"):
         clf = LogisticRegression(
-            C=1.0,
+            C=0.2,
             max_iter=2000,
             class_weight="balanced",
             random_state=seed,
@@ -1171,8 +1219,8 @@ def run_m2(
     results_path: str = "cache/m2_results.json",
     max_pairs: int | None = 100,
     max_seconds: float | None = 20.0,
-    window_sec: float = 8.0,
-    step_sec: float = 4.0,
+    window_sec: float = 10.0,
+    step_sec: float = 5.0,
     n_splits: int = 5,
     target_height: int | None = 720,
     seed: int = 42,
@@ -1242,8 +1290,9 @@ def run_m2(
     if not X_coh_list:
         raise RuntimeError("No usable multi-ROI windows extracted from dataset.")
 
-    X_coh = np.vstack(X_coh_list)
-    X_comb = np.hstack([X_coh, np.vstack(X_piv_list)])
+    X_coh_sync = np.vstack(X_coh_list)
+    X_coh_only = X_coh_sync[:, : len(COHERENCE_FEATURE_NAMES)]
+    X_comb = np.hstack([X_coh_sync, np.vstack(X_piv_list)])
     y_all = np.concatenate(y_list)
 
     remaining_components, _ = _find_connected_components(
@@ -1263,16 +1312,17 @@ def run_m2(
 
     evaluations = {}
     feature_stages = (
-        ("coherence", "Coherence", X_coh),
-        ("coherence_plus_pivot", "Coherence+Pivot", X_comb),
+        ("coherence", "Coherence", X_coh_only),
+        ("coherence_sync", "Coherence+PLV", X_coh_sync),
+        ("coherence_plus_pivot", "Coherence+PLV+MultiBandPivot", X_comb),
     )
     for stage_key, stage_label, X_mat in feature_stages:
         if stage_key == "coherence_plus_pivot" and not any(
             res["gate_passed"] for res in evaluations.values()
         ):
             print(
-                f"\nCoherence baseline below ROC-AUC {ROC_AUC_GATE}; "
-                "running pivot ablation (log-PSD ratio, spectral entropy, PAPR, ROI BPM diff)..."
+                f"\nBaseline below ROC-AUC {ROC_AUC_GATE}; running multi-band 0.7-14 Hz "
+                "pivot expansion (log-PSD ratios, spectral entropy, PAPR)..."
             )
         for model_type in ("logreg", "svm_rbf"):
             res = train_and_evaluate_detector(
