@@ -1,0 +1,488 @@
+"""Unit and integration tests for Milestone 2 (m2_detector.py)."""
+
+from __future__ import annotations
+
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import cv2
+import numpy as np
+
+from m1_rppg import extract_multi_roi_rgb_signals, extract_video_rgb_signals
+from m2_detector import (
+    COHERENCE_FEATURE_NAMES,
+    PIVOT_FEATURE_NAMES,
+    build_matched_dfd_pairs,
+    compute_coherence_features,
+    compute_spectral_pivot_features,
+    discover_dfd_dataset,
+    extract_video_window_features,
+    get_multi_roi_video_signals,
+    parse_video_identity_metadata,
+    run_m2,
+    split_by_connected_identities,
+    train_and_evaluate_detector,
+)
+
+
+def _synthesize_roi_pulse_video(
+    duration_sec: float = 20.0,
+    fs: float = 30.0,
+    hr_bpm: float = 72.0,
+    is_fake: bool = False,
+    seed: int = 0,
+) -> dict:
+    """Create synthetic 3-ROI RGB traces modeling real vs. deepfake pulse behavior."""
+    rng = np.random.default_rng(seed)
+    n = int(round(duration_sec * fs))
+    t = np.arange(n, dtype=np.float64) / fs
+    f_hr = hr_bpm / 60.0
+
+    # Base physiological reflectance changes (strongest on green, subtle RGB ratios)
+    base_rgb = np.array([180.0, 145.0, 125.0], dtype=np.float64)
+    pulse_vec = np.array([0.4, 1.8, 0.3], dtype=np.float64)
+
+    out = {}
+    if not is_fake:
+        shared_pulse = np.sin(2.0 * np.pi * f_hr * t)
+        for idx, name in enumerate(("forehead", "left_cheek", "right_cheek")):
+            amp = 1.0 - 0.1 * idx
+            motion = 0.08 * np.sin(2.0 * np.pi * 0.25 * t + idx)
+            noise = rng.normal(0.0, 0.05, size=(n, 3))
+            trace = (
+                base_rgb[None, :]
+                + (amp * shared_pulse)[:, None] * pulse_vec[None, :]
+                + motion[:, None]
+                + noise
+            )
+            out[name] = trace
+    else:
+        for idx, name in enumerate(("forehead", "left_cheek", "right_cheek")):
+            if idx == 0:
+                # Forehead unswapped, weak pulse + high noise
+                local = 0.35 * np.sin(2.0 * np.pi * f_hr * t)
+            else:
+                # Swapped inner regions suffer decorrelated/flickering synthesis noise
+                local = 0.4 * np.sin(2.0 * np.pi * (f_hr + 0.55 * idx) * t + idx * 2.1)
+            high_freq_flicker = 0.35 * np.sin(2.0 * np.pi * (5.2 + idx) * t)
+            noise = rng.normal(0.0, 0.45, size=(n, 3))
+            trace = (
+                base_rgb[None, :]
+                + local[:, None] * pulse_vec[None, :]
+                + high_freq_flicker[:, None] * np.array([0.5, 0.5, 0.5])[None, :]
+                + noise
+            )
+            out[name] = trace
+
+    out["fps"] = fs
+    out["num_frames"] = n
+    return out
+
+
+class TestConnectedIdentitySplitting(unittest.TestCase):
+
+    def test_transitive_components_stay_disjoint_across_folds(self):
+        # Component 0: chain (A-B-C-D), plus 4 isolated components
+        pairs = [
+            ("A", "B"),
+            ("B", "C"),
+            ("C", "D"),
+            ("E", "E"),
+            ("E", "F"),
+            ("G", "H"),
+            ("I", "J"),
+            ("K", "L"),
+        ]
+        folds = split_by_connected_identities(pairs, n_splits=5, seed=42)
+        self.assertEqual(len(folds), 5)
+
+        seen_test = []
+        for train_idx, test_idx in folds:
+            seen_test.extend(test_idx.tolist())
+            train_ids = {id_ for i in train_idx for id_ in pairs[i]}
+            test_ids = {id_ for i in test_idx for id_ in pairs[i]}
+            self.assertEqual(train_ids & test_ids, set())
+
+            # Component 0 indices {0, 1, 2} must always move together
+            comp0_in_test = {0, 1, 2} & set(test_idx.tolist())
+            self.assertIn(comp0_in_test, (set(), {0, 1, 2}))
+
+        self.assertEqual(sorted(seen_test), list(range(len(pairs))))
+
+    def test_invalid_split_inputs_are_rejected(self):
+        with self.assertRaises(ValueError):
+            split_by_connected_identities([], n_splits=5)
+
+        with self.assertRaises(ValueError):
+            split_by_connected_identities([("A", "B"), ("C", "D")], n_splits=3)
+
+        with self.assertRaises(ValueError):
+            split_by_connected_identities([("A", "B"), ("C", "D")], n_splits=1)
+
+
+class TestDfdDatasetParsingAndMatching(unittest.TestCase):
+
+    def test_parses_dfd_original_and_manipulated_paths(self):
+        root = Path("/data/dfd_dataset")
+        orig = parse_video_identity_metadata(
+            root / "DFD_original sequences" / "01__exit_phone_room.mp4",
+            dataset_root=root,
+        )
+        fake = parse_video_identity_metadata(
+            root
+            / "DFD_manipulated_sequences"
+            / "DFD_manipulated_sequences"
+            / "01_02__exit_phone_room__YVGY8LOK.mp4",
+            dataset_root=root,
+        )
+
+        self.assertEqual(orig["label"], 0)
+        self.assertEqual(orig["target_id"], "01")
+        self.assertEqual(orig["source_id"], "01")
+        self.assertEqual(orig["scene"], "exit_phone_room")
+
+        self.assertEqual(fake["label"], 1)
+        self.assertEqual(fake["target_id"], "01")
+        self.assertEqual(fake["source_id"], "02")
+        self.assertEqual(fake["scene"], "exit_phone_room")
+        self.assertEqual(fake["clip_tag"], "YVGY8LOK")
+
+    def test_dense_dfd_graph_partitions_into_disjoint_folds(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            orig_dir = root / "DFD_original sequences"
+            fake_dir = root / "DFD_manipulated_sequences" / "DFD_manipulated_sequences"
+            orig_dir.mkdir(parents=True)
+            fake_dir.mkdir(parents=True)
+
+            actors = [f"{i:02d}" for i in range(1, 16)]
+            scenes = ["exit_phone_room", "kitchen_still"]
+            for actor in actors:
+                for scene in scenes:
+                    (orig_dir / f"{actor}__{scene}.mp4").write_bytes(b"real")
+                    for other in actors:
+                        if other != actor:
+                            (
+                                fake_dir / f"{actor}_{other}__{scene}__HASH.mp4"
+                            ).write_bytes(b"fake")
+
+            clips = discover_dfd_dataset(root)
+            selected, stats = build_matched_dfd_pairs(
+                clips, max_pairs=20, n_splits=5, seed=7
+            )
+
+            self.assertGreaterEqual(stats["selected_components"], 5)
+            reals = [c for c in selected if c["label"] == 0]
+            fakes = [c for c in selected if c["label"] == 1]
+            self.assertEqual(len(reals), len(fakes))
+
+            folds = split_by_connected_identities(selected, n_splits=5, seed=7)
+            for train_idx, test_idx in folds:
+                train_ids = {
+                    id_
+                    for i in train_idx
+                    for id_ in (selected[i]["source_id"], selected[i]["target_id"])
+                }
+                test_ids = {
+                    id_
+                    for i in test_idx
+                    for id_ in (selected[i]["source_id"], selected[i]["target_id"])
+                }
+                self.assertEqual(train_ids & test_ids, set())
+
+
+class TestWelchCoherenceAndPivotFeatures(unittest.TestCase):
+
+    def test_coherence_distinguishes_synced_pulse_from_noise(self):
+        fs = 30.0
+        t = np.arange(300, dtype=np.float64) / fs
+        rng = np.random.default_rng(123)
+
+        s1 = np.sin(2.0 * np.pi * 1.2 * t) + 0.05 * rng.normal(size=len(t))
+        s2 = np.sin(2.0 * np.pi * 1.2 * t + 0.15) + 0.05 * rng.normal(size=len(t))
+        synced = compute_coherence_features(s1, s2, fs=fs)
+
+        n1 = rng.normal(size=len(t))
+        n2 = rng.normal(size=len(t))
+        uncorr = compute_coherence_features(n1, n2, fs=fs)
+
+        self.assertEqual(synced.shape, (6,))
+        self.assertTrue(np.all(np.isfinite(synced)))
+        self.assertGreater(synced[1], 0.85)  # cardiac_max
+        self.assertGreater(synced[2], 0.85)  # cardiac_csd_peak_coh
+        self.assertGreater(synced[0], uncorr[0] + 0.2)
+        self.assertLess(uncorr[0], 0.55)
+
+        flat_feats = compute_coherence_features(np.zeros(120), s1[:120], fs=fs)
+        np.testing.assert_allclose(flat_feats, 0.0)
+
+    def test_coherence_rejects_invalid_inputs(self):
+        with self.assertRaises(ValueError):
+            compute_coherence_features(np.ones(20), np.ones(20), fs=30.0)
+        with self.assertRaises(ValueError):
+            compute_coherence_features(np.ones(100), np.ones(80), fs=30.0)
+        bad = np.ones(100)
+        bad[10] = np.nan
+        with self.assertRaises(ValueError):
+            compute_coherence_features(bad, np.ones(100), fs=30.0)
+
+    def test_spectral_pivot_features_reflect_cardiac_peak(self):
+        fs = 30.0
+        t = np.arange(300, dtype=np.float64) / fs
+        rng = np.random.default_rng(99)
+        clean_pulse = np.sin(2.0 * np.pi * 1.25 * t) + 0.05 * rng.normal(size=len(t))
+        white_noise = rng.normal(size=len(t))
+
+        p_clean = compute_spectral_pivot_features(clean_pulse, fs=fs)
+        p_noise = compute_spectral_pivot_features(white_noise, fs=fs)
+
+        self.assertEqual(p_clean.shape, (4,))
+        self.assertGreater(p_clean[0], p_noise[0])  # higher log-PSD ratio
+        self.assertLess(p_clean[1], p_noise[1])  # lower spectral entropy
+        self.assertGreater(p_clean[2], p_noise[2])  # higher PAPR
+
+    def test_window_feature_extraction_interpolates_small_gaps_and_skips_dropout(self):
+        real_rois = _synthesize_roi_pulse_video(duration_sec=22.0, fs=30.0, is_fake=False, seed=1)
+        # Small 3-frame gap inside first window (recoverable)
+        real_rois["forehead"][40:43, :] = np.nan
+        # Complete face loss in tail window (should be skipped without crashing)
+        real_rois["left_cheek"][-200:, :] = np.nan
+
+        x_coh, x_piv = extract_video_window_features(real_rois, window_sec=10.0, step_sec=5.0)
+        self.assertEqual(x_coh.shape[1], len(COHERENCE_FEATURE_NAMES))
+        self.assertEqual(x_piv.shape[1], len(PIVOT_FEATURE_NAMES))
+        self.assertGreaterEqual(len(x_coh), 2)
+        self.assertEqual(len(x_coh), len(x_piv))
+
+
+class TestDetectorTrainingAndVoting(unittest.TestCase):
+
+    def test_train_and_evaluate_with_synthetic_real_vs_fake_rois(self):
+        X_list, X_comb_list, y_list, pairs, video_ids = [], [], [], [], []
+        for comp_idx in range(6):
+            target_id = f"T{comp_idx:02d}"
+            source_id = f"S{comp_idx:02d}"
+            for label, src in ((0, target_id), (1, source_id)):
+                rois = _synthesize_roi_pulse_video(
+                    duration_sec=20.0,
+                    fs=30.0,
+                    hr_bpm=65.0 + 4.0 * comp_idx,
+                    is_fake=bool(label),
+                    seed=100 * comp_idx + label,
+                )
+                x_c, x_p = extract_video_window_features(rois, window_sec=10.0, step_sec=5.0)
+                vid = f"{target_id}_{src}_{label}"
+                n_w = len(x_c)
+                X_list.append(x_c)
+                X_comb_list.append(np.hstack([x_c, x_p]))
+                y_list.append(np.full(n_w, label, dtype=np.int64))
+                pairs.extend([{"source_id": src, "target_id": target_id, "label": label}] * n_w)
+                video_ids.extend([vid] * n_w)
+
+        X_coh = np.vstack(X_list)
+        y = np.concatenate(y_list)
+
+        res = train_and_evaluate_detector(
+            X_coh, y, pairs, video_ids=video_ids, n_splits=5, seed=42, model_type="logreg"
+        )
+        self.assertTrue(res["gate_passed"])
+        self.assertGreaterEqual(res["video_roc_auc"], 0.85)
+        self.assertEqual(res["num_videos"], 12)
+        self.assertGreaterEqual(len(res["true_positive_fakes"]), 4)
+
+    def test_rejects_inconsistent_video_labels_and_bad_arrays(self):
+        X = np.ones((4, 3))
+        y = np.array([0, 1, 0, 1])
+        pairs = [("A", "A"), ("A", "A"), ("B", "B"), ("B", "B")]
+        with self.assertRaises(ValueError):
+            train_and_evaluate_detector(
+                X, y, pairs, video_ids=["v1", "v1", "v2", "v2"], n_splits=2
+            )
+
+        X_nan = X.copy()
+        X_nan[0, 0] = np.nan
+        with self.assertRaises(ValueError):
+            train_and_evaluate_detector(X_nan, y, [("A", "A"), ("B", "B"), ("C", "C"), ("D", "D")], n_splits=2)
+
+
+class TestRunM2Integration(unittest.TestCase):
+
+    def test_run_m2_end_to_end_mocked_video_extraction(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            dfd_dir = root / "dfd_dataset"
+            orig_dir = dfd_dir / "DFD_original sequences"
+            fake_dir = dfd_dir / "DFD_manipulated_sequences" / "DFD_manipulated_sequences"
+            orig_dir.mkdir(parents=True)
+            fake_dir.mkdir(parents=True)
+
+            actors = [f"{i:02d}" for i in range(1, 13)]
+            for idx, actor in enumerate(actors):
+                (orig_dir / f"{actor}__kitchen_still.mp4").write_bytes(b"orig")
+                other = actors[(idx + 1) % len(actors)] if idx % 2 == 0 else actors[(idx - 1) % len(actors)]
+                (fake_dir / f"{actor}_{other}__kitchen_still__HASH.mp4").write_bytes(b"fake")
+
+            def fake_extractor(video_path, model_path, cache_dir=None, max_seconds=20.0, target_height=720):
+                p = Path(video_path)
+                is_fake = "DFD_manipulated_sequences" in p.parts
+                actor_num = int(p.stem.split("_")[0])
+                return _synthesize_roi_pulse_video(
+                    duration_sec=20.0,
+                    fs=30.0,
+                    hr_bpm=64.0 + 3.0 * actor_num,
+                    is_fake=is_fake,
+                    seed=actor_num * 10 + int(is_fake),
+                )
+
+            results_file = root / "m2_results.json"
+            with patch("m2_detector.get_multi_roi_video_signals", side_effect=fake_extractor):
+                with redirect_stdout(io.StringIO()):
+                    summary = run_m2(
+                        dataset_root=str(dfd_dir),
+                        model_path=str(root / "dummy.task"),
+                        cache_dir=str(root / "cache"),
+                        results_path=str(results_file),
+                        max_pairs=12,
+                        n_splits=5,
+                        seed=42,
+                    )
+
+            self.assertTrue(summary["gate_passed"])
+            self.assertGreaterEqual(summary["best_video_roc_auc"], 0.85)
+            self.assertTrue(results_file.is_file())
+            saved = json.loads(results_file.read_text(encoding="utf-8"))
+            self.assertEqual(saved["gate_passed"], True)
+            self.assertGreater(len(saved["true_positive_fakes"]), 0)
+
+
+class TestMultiRoiExtractionAndCache(unittest.TestCase):
+
+    @staticmethod
+    def _mock_face_landmarks():
+        pts = np.full((478, 2), 0.5, dtype=np.float64)
+        # Wide oval around face
+        oval = [
+            (10, (0.50, 0.14)), (338, (0.60, 0.16)), (297, (0.68, 0.21)),
+            (332, (0.74, 0.28)), (284, (0.77, 0.36)), (251, (0.79, 0.43)),
+            (389, (0.80, 0.48)), (356, (0.80, 0.52)), (454, (0.79, 0.56)),
+            (323, (0.76, 0.65)), (361, (0.72, 0.72)), (288, (0.68, 0.78)),
+            (397, (0.63, 0.82)), (365, (0.58, 0.85)), (379, (0.55, 0.87)),
+            (378, (0.53, 0.88)), (400, (0.51, 0.88)), (377, (0.505, 0.88)),
+            (152, (0.50, 0.88)), (148, (0.495, 0.88)), (176, (0.49, 0.88)),
+            (149, (0.47, 0.88)), (150, (0.45, 0.87)), (136, (0.42, 0.85)),
+            (172, (0.37, 0.82)), (58, (0.32, 0.78)), (132, (0.28, 0.72)),
+            (93, (0.24, 0.65)), (234, (0.21, 0.56)), (127, (0.20, 0.48)),
+            (162, (0.21, 0.40)), (21, (0.23, 0.32)), (54, (0.26, 0.28)),
+            (103, (0.31, 0.22)), (67, (0.37, 0.18)), (109, (0.43, 0.15)),
+        ]
+        # Forehead upper & lower rows (lower sits smoothly below upper)
+        forehead_lower = [
+            (71, (0.31, 0.33)), (68, (0.36, 0.32)), (104, (0.41, 0.31)),
+            (69, (0.46, 0.31)), (108, (0.50, 0.31)), (337, (0.55, 0.31)),
+            (299, (0.61, 0.32)), (333, (0.69, 0.33)),
+        ]
+        eyes = [
+            (33, (0.34, 0.42)), (133, (0.43, 0.42)), (159, (0.385, 0.40)), (145, (0.385, 0.44)),
+            (362, (0.57, 0.42)), (263, (0.66, 0.42)), (386, (0.615, 0.40)), (374, (0.615, 0.44)),
+        ]
+        mouth = [(61, (0.41, 0.73)), (291, (0.59, 0.73)), (13, (0.50, 0.72)), (14, (0.50, 0.74))]
+        nose = [(327, (0.55, 0.55)), (98, (0.45, 0.55))]
+
+        for idx, coord in oval + forehead_lower + eyes + mouth + nose:
+            pts[idx] = coord
+        return [SimpleNamespace(x=float(x), y=float(y)) for x, y in pts]
+
+    def test_extract_multi_roi_and_disk_cache_roundtrip(self):
+        landmarks_frame = self._mock_face_landmarks()
+
+        class FakeLandmarker:
+            def detect_for_video(self, mp_image, timestamp_ms):
+                return SimpleNamespace(face_landmarks=[landmarks_frame])
+
+            def close(self):
+                pass
+
+        fake_mp = SimpleNamespace(
+            Image=lambda image_format, data: data,
+            ImageFormat=SimpleNamespace(SRGB=1),
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            video_path = root / "clip.avi"
+            model_path = root / "dummy.task"
+            model_path.write_bytes(b"model")
+            cache_dir = root / "m2_cache"
+
+            # Write a tiny 5-frame 240x320 solid-color AVI video
+            fourcc = cv2.VideoWriter_fourcc(*"MJPG")
+            writer = cv2.VideoWriter(str(video_path), fourcc, 30.0, (320, 240))
+            self.assertTrue(writer.isOpened())
+            try:
+                bgr = np.full((240, 320, 3), (110, 140, 170), dtype=np.uint8)
+                for _ in range(5):
+                    writer.write(bgr)
+            finally:
+                writer.release()
+
+            with (
+                patch.dict(sys.modules, {"mediapipe": fake_mp}),
+                patch("m1_rppg.create_face_landmarker", return_value=FakeLandmarker()),
+            ):
+                first = get_multi_roi_video_signals(
+                    video_path, model_path, cache_dir=cache_dir, max_seconds=5.0, target_height=240
+                )
+
+            self.assertFalse(first["from_cache"])
+            self.assertEqual(first["num_frames"], 5)
+            for roi in ("forehead", "left_cheek", "right_cheek"):
+                self.assertEqual(first[roi].shape, (5, 3))
+                self.assertTrue(np.all(np.isfinite(first[roi])))
+
+            # Second load must hit cache without calling extract_multi_roi_rgb_signals
+            with patch(
+                "m2_detector.extract_multi_roi_rgb_signals",
+                side_effect=AssertionError("Expected cache hit"),
+            ):
+                second = get_multi_roi_video_signals(
+                    video_path, model_path, cache_dir=cache_dir, max_seconds=5.0, target_height=240
+                )
+            self.assertTrue(second["from_cache"])
+            np.testing.assert_allclose(first["forehead"], second["forehead"])
+
+            # Direct call to m1_rppg.extract_multi_roi_rgb_signals also respects max_frames
+            with (
+                patch.dict(sys.modules, {"mediapipe": fake_mp}),
+                patch("m1_rppg.create_face_landmarker", return_value=FakeLandmarker()),
+            ):
+                direct = extract_multi_roi_rgb_signals(
+                    str(video_path), str(model_path), max_frames=3, target_height=None
+                )
+            self.assertEqual(direct["num_frames"], 3)
+
+            # Verify refactored M1 extract_video_rgb_signals still returns identical shape & cheek mean
+            with (
+                patch.dict(sys.modules, {"mediapipe": fake_mp}),
+                patch("m1_rppg.create_face_landmarker", return_value=FakeLandmarker()),
+            ):
+                raw_rgb, smoothed_rgb, raw_mot, smooth_mot, fps = extract_video_rgb_signals(
+                    str(video_path), str(model_path)
+                )
+            self.assertEqual(raw_rgb.shape, (5, 3))
+            self.assertEqual(smoothed_rgb.shape, (5, 3))
+            self.assertAlmostEqual(fps, 30.0)
+            np.testing.assert_allclose(
+                smoothed_rgb[:3],
+                0.5 * (direct["left_cheek"] + direct["right_cheek"]),
+            )
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

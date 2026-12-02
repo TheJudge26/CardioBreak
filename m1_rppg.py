@@ -8,6 +8,8 @@ Implements:
 - Heart rate evaluation against ground truth.
 """
 
+from __future__ import annotations
+
 
 # ============================================================
 # REQUIRED MEDIA PIPE MODEL
@@ -368,13 +370,15 @@ Returns the filtered green-channel pulse signal.
 """
 def extract_green(
     rgb_traces: np.ndarray,
-    fs: float = 30.0
+    fs: float = 30.0,
+    low_hz: float = 0.7,
+    high_hz: float = 3.0
 ) -> np.ndarray:
 
     rgb_traces = validate_rgb_traces(rgb_traces, fs)
 
     green = rgb_traces[:, 1]
-    pulse = filter_rppg(green, fs)
+    pulse = filter_rppg(green, fs, low_hz=low_hz, high_hz=high_hz)
 
     return pulse
 
@@ -396,7 +400,9 @@ Returns the filtered CHROM pulse signal.
 def extract_chrom(
     rgb_traces: np.ndarray,
     fs: float = 30.0,
-    win_sec: float = 1.6
+    win_sec: float = 1.6,
+    low_hz: float = 0.7,
+    high_hz: float = 3.0
 ) -> np.ndarray:
 
     rgb_traces = validate_rgb_traces(rgb_traces, fs)
@@ -476,7 +482,7 @@ def extract_chrom(
 
     pulse = pulse_sum / weight_sum
 
-    return filter_rppg(pulse, fs)
+    return filter_rppg(pulse, fs, low_hz=low_hz, high_hz=high_hz)
 
 """
 Extracts a pulse signal using the POS algorithm.
@@ -496,7 +502,9 @@ Returns the filtered POS pulse signal.
 def extract_pos(
     rgb_traces: np.ndarray,
     fs: float = 30.0,
-    win_sec: float = 1.6
+    win_sec: float = 1.6,
+    low_hz: float = 0.7,
+    high_hz: float = 3.0
 ) -> np.ndarray:
 
     rgb_traces = validate_rgb_traces(rgb_traces, fs)
@@ -575,7 +583,7 @@ def extract_pos(
 
     pulse = pulse_sum / weight_sum
 
-    return filter_rppg(pulse, fs)
+    return filter_rppg(pulse, fs, low_hz=low_hz, high_hz=high_hz)
 
 """
 Estimates heart rate using the dominant FFT frequency.
@@ -772,7 +780,7 @@ Returns:
     Initialized Face Landmarker object.
 """
 
-def create_face_landmarker(model_path):
+def create_face_landmarker(model_path, auto_download: bool = False):
 
     if not model_path:
         raise ValueError("Model path must be provided")
@@ -780,6 +788,10 @@ def create_face_landmarker(model_path):
     resolved_model_path = Path(model_path)
 
     if not resolved_model_path.is_file():
+        if not auto_download:
+            raise FileNotFoundError(
+                f"Face Landmarker model not found: {resolved_model_path}"
+            )
 
         model_url = (
             "https://storage.googleapis.com/mediapipe-models/"
@@ -1421,7 +1433,7 @@ def test_face_detection(video_path, model_path, show_visualizations: bool = Fals
             raise ValueError("Invalid video FPS")
 
         # MEDIAPIPE INITIALIZATION
-        landmarker = create_face_landmarker(model_path)
+        landmarker = create_face_landmarker(model_path, auto_download=True)
 
         # FRAME PREPARATION
         rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
@@ -1609,6 +1621,48 @@ Returns:
     Raw RGB signals, smoothed RGB signals, raw motion,
     smoothed motion, and video FPS.
 """
+def _extract_roi_rgb_means(
+    rgb_frame: np.ndarray,
+    coordinates: np.ndarray,
+    width: int,
+    height: int,
+    include_forehead: bool = False,
+    allow_partial: bool = False,
+):
+    """Extract mean RGB vectors for forehead and cheek skin ROIs from landmarks."""
+    eye_points = get_landmark_points(coordinates, eye_indices, width, height)
+    mouth_points = get_landmark_points(coordinates, mouth_indices, width, height)
+    lower_cheek_points = calculate_lower_cheek_boundary(eye_points, mouth_points)
+
+    roi_means = {}
+    cheek_specs = (
+        ("left_cheek", create_left_cheek_roi_mask, lower_cheek_points[1]),
+        ("right_cheek", create_right_cheek_roi_mask, lower_cheek_points[0]),
+    )
+
+    for roi_name, mask_fn, lower_anchor in cheek_specs:
+        try:
+            mask = mask_fn(coordinates, lower_anchor, face_oval_indices, width, height)
+            roi_means[roi_name] = extract_roi_mean_rgb(rgb_frame, mask)
+        except RuntimeError:
+            if not allow_partial:
+                raise
+            roi_means[roi_name] = np.array([np.nan, np.nan, np.nan], dtype=np.float64)
+
+    if include_forehead:
+        try:
+            forehead_mask = create_forehead_roi_mask(
+                coordinates, forehead_boundaries, width, height
+            )
+            roi_means["forehead"] = extract_roi_mean_rgb(rgb_frame, forehead_mask)
+        except RuntimeError:
+            if not allow_partial:
+                raise
+            roi_means["forehead"] = np.array([np.nan, np.nan, np.nan], dtype=np.float64)
+
+    return roi_means
+
+
 def extract_video_rgb_signals(video_path, model_path):
 
     import mediapipe as mp
@@ -1630,7 +1684,7 @@ def extract_video_rgb_signals(video_path, model_path):
     landmarker = None
 
     try:
-        landmarker = create_face_landmarker(model_path)
+        landmarker = create_face_landmarker(model_path, auto_download=True)
         frame_index = 0
         last_timestamp_ms = -1
 
@@ -1715,107 +1769,29 @@ def extract_video_rgb_signals(video_path, model_path):
                 # ------------------------------------------------
 
                 try:
-                    # Construct cheek masks using smoothed coordinates.
-                    eye_points = get_landmark_points(
-                        smoothed_coordinates,
-                        eye_indices,
-                        width,
-                        height
-                    )
-
-                    mouth_points = get_landmark_points(
-                        smoothed_coordinates,
-                        mouth_indices,
-                        width,
-                        height
-                    )
-
-                    lower_cheek_points = calculate_lower_cheek_boundary(
-                        eye_points,
-                        mouth_points
-                    )
-
-                    left_cheek_mask = create_left_cheek_roi_mask(
-                        smoothed_coordinates,
-                        lower_cheek_points[1],
-                        face_oval_indices,
-                        width,
-                        height
-                    )
-
-                    right_cheek_mask = create_right_cheek_roi_mask(
-                        smoothed_coordinates,
-                        lower_cheek_points[0],
-                        face_oval_indices,
-                        width,
-                        height
-                    )
-
-                    # Construct cheek masks using raw coordinates.
-                    raw_eye_points = get_landmark_points(
-                        raw_coordinates,
-                        eye_indices,
-                        width,
-                        height
-                    )
-
-                    raw_mouth_points = get_landmark_points(
-                        raw_coordinates,
-                        mouth_indices,
-                        width,
-                        height
-                    )
-
-                    raw_lower_cheek_points = calculate_lower_cheek_boundary(
-                        raw_eye_points,
-                        raw_mouth_points
-                    )
-
-                    raw_first_cheek_mask = create_left_cheek_roi_mask(
-                        raw_coordinates,
-                        raw_lower_cheek_points[1],
-                        face_oval_indices,
-                        width,
-                        height
-                    )
-
-                    raw_second_cheek_mask = create_right_cheek_roi_mask(
-                        raw_coordinates,
-                        raw_lower_cheek_points[0],
-                        face_oval_indices,
-                        width,
-                        height
-                    )
-
-                    # Extract raw RGB measurements.
-                    raw_first_cheek_mean = extract_roi_mean_rgb(
+                    smoothed_rois = _extract_roi_rgb_means(
                         rgb_frame,
-                        raw_first_cheek_mask
+                        smoothed_coordinates,
+                        width,
+                        height,
+                        include_forehead=False,
+                        allow_partial=False,
                     )
-
-                    raw_second_cheek_mean = extract_roi_mean_rgb(
+                    raw_rois = _extract_roi_rgb_means(
                         rgb_frame,
-                        raw_second_cheek_mask
+                        raw_coordinates,
+                        width,
+                        height,
+                        include_forehead=False,
+                        allow_partial=False,
                     )
 
                     raw_frame_rgb_mean = np.mean(
-                        [raw_first_cheek_mean, raw_second_cheek_mean],
+                        [raw_rois["left_cheek"], raw_rois["right_cheek"]],
                         axis=0
                     )
-
-                    # Extract smoothed RGB measurements.
-                    left_cheek_mean = extract_roi_mean_rgb(
-                        rgb_frame,
-                        left_cheek_mask
-                    )
-
-                    right_cheek_mean = extract_roi_mean_rgb(
-                        rgb_frame,
-                        right_cheek_mask
-                    )
-
                     frame_rgb_mean = np.mean(
-                        [left_cheek_mean, right_cheek_mean],
+                        [smoothed_rois["left_cheek"], smoothed_rois["right_cheek"]],
                         axis=0
                     )
 
@@ -1868,6 +1844,97 @@ def extract_video_rgb_signals(video_path, model_path):
         smoothed_motion,
         fps
     )
+
+
+def extract_multi_roi_rgb_signals(
+    video_path: str,
+    model_path: str,
+    max_frames: int | None = None,
+    target_height: int | None = 720,
+    auto_download: bool = True,
+):
+    """Extract independent smoothed RGB traces for forehead, left cheek, and right cheek."""
+    import mediapipe as mp
+
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        cap.release()
+        raise RuntimeError(f"Could not open video: {video_path}")
+
+    fps = float(cap.get(cv2.CAP_PROP_FPS))
+    if not np.isfinite(fps) or fps <= 0:
+        cap.release()
+        raise ValueError(f"Invalid video FPS: {fps}")
+
+    landmarker = None
+    roi_names = ("forehead", "left_cheek", "right_cheek")
+    roi_traces = {name: [] for name in roi_names}
+
+    try:
+        landmarker = create_face_landmarker(model_path, auto_download=auto_download)
+        frame_index = 0
+        last_timestamp_ms = -1
+        previous_coordinates = None
+
+        while max_frames is None or frame_index < max_frames:
+            ret, frame = cap.read()
+            if not ret:
+                break
+
+            if target_height is not None and frame.shape[0] > target_height:
+                scale = target_height / float(frame.shape[0])
+                new_width = max(1, int(round(frame.shape[1] * scale)))
+                frame = cv2.resize(frame, (new_width, target_height), interpolation=cv2.INTER_AREA)
+
+            current_timestamp_ms = calculate_timestamp(frame_index, fps)
+            timestamp_ms = max(current_timestamp_ms, last_timestamp_ms + 1)
+            last_timestamp_ms = timestamp_ms
+            frame_index += 1
+
+            rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
+            result = landmarker.detect_for_video(mp_image, timestamp_ms)
+
+            if result.face_landmarks:
+                landmarks = result.face_landmarks[0]
+                height, width, _ = rgb_frame.shape
+                smoothed_coordinates = smooth_landmark_coordinates(
+                    landmarks, previous_coordinates, smoothing_factor=0.7
+                )
+                previous_coordinates = smoothed_coordinates
+
+                frame_means = _extract_roi_rgb_means(
+                    rgb_frame,
+                    smoothed_coordinates,
+                    width,
+                    height,
+                    include_forehead=True,
+                    allow_partial=True,
+                )
+                for name in roi_names:
+                    roi_traces[name].append(frame_means[name])
+            else:
+                previous_coordinates = None
+                nan_vec = np.array([np.nan, np.nan, np.nan], dtype=np.float64)
+                for name in roi_names:
+                    roi_traces[name].append(nan_vec)
+    finally:
+        try:
+            if landmarker is not None:
+                landmarker.close()
+        finally:
+            cap.release()
+
+    if frame_index == 0:
+        raise RuntimeError(f"No frames were processed for video: {video_path}")
+
+    return {
+        "forehead": np.asarray(roi_traces["forehead"], dtype=np.float64),
+        "left_cheek": np.asarray(roi_traces["left_cheek"], dtype=np.float64),
+        "right_cheek": np.asarray(roi_traces["right_cheek"], dtype=np.float64),
+        "fps": fps,
+        "num_frames": frame_index,
+    }
 
 
 # ============================================================
