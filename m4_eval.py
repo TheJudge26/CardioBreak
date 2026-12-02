@@ -748,13 +748,13 @@ def run_bitrate_sweep(
     fold_models: list | None = None,
     video_to_fold: dict[str, int] | None = None,
     landmark_cache_dir: str = "cache/m4_landmarks",
-    roi_cache_dir: str = "cache/m4_bitrate_signals",
+    roi_cache_dir: str | None = None,
     results_path: str | None = "cache/m4_bitrate_results.json",
     max_seconds: float | None = 20.0,
     window_sec: float = 10.0,
     step_sec: float = 5.0,
     target_height: int | None = 720,
-    preset: str = "veryfast",
+    preset: str = "ultrafast",
     n_splits: int = 5,
     n_boot: int = 1000,
     seed: int = 42,
@@ -788,6 +788,12 @@ def run_bitrate_sweep(
             for k in kbps_list:
                 for rec in saved.get("per_bitrate_clips", {}).get(str(k), []):
                     per_clip_scores[k][rec["video_id"]] = rec
+            resumed_n = min((len(per_clip_scores[k]) for k in kbps_list), default=0)
+            if resumed_n > 0:
+                print(
+                    f"  Resumed {resumed_n}/{len(normalized_clips)} bitrate-sweep clips from {res_file}",
+                    flush=True,
+                )
         except Exception:
             pass
 
@@ -797,6 +803,7 @@ def run_bitrate_sweep(
 
     with tempfile.TemporaryDirectory(prefix="cardiobreak_m4_br_") as tmp_root:
         tmp_dir = Path(tmp_root)
+        active_roi_cache = str(tmp_dir / "roi_cache") if roi_cache_dir is None else roi_cache_dir
         # Keep in-memory feature matrices when running standalone CV without pre-fitted fold_models.
         cv_buffers: dict[int, tuple[list, list, list, list]] = {
             k: ([], [], [], []) for k in kbps_list
@@ -847,7 +854,7 @@ def run_bitrate_sweep(
                                 str(enc_path),
                                 fold_model=fold_model,
                                 model_path=model_path,
-                                cache_dir=roi_cache_dir,
+                                cache_dir=active_roi_cache,
                                 window_sec=window_sec,
                                 step_sec=step_sec,
                                 max_seconds=max_seconds,
@@ -866,7 +873,7 @@ def run_bitrate_sweep(
                             rois = _extract_rois_from_video_with_coords(
                                 enc_path,
                                 model_path=model_path,
-                                cache_dir=roi_cache_dir,
+                                cache_dir=active_roi_cache,
                                 tracked_coords=tracked_coords,
                                 max_seconds=max_seconds,
                                 target_height=target_height,
@@ -897,18 +904,17 @@ def run_bitrate_sweep(
                 if local_src.exists():
                     local_src.unlink()
 
-            if idx % 10 == 0 or idx == len(normalized_clips):
-                print(f"  Bitrate sweep [{idx}/{len(normalized_clips)}] processed {vid}", flush=True)
-                if use_frozen_oof and res_file is not None:
-                    _atomic_write_json(
-                        res_file,
-                        {
-                            "per_bitrate_clips": {
-                                str(k): list(per_clip_scores[k].values()) for k in kbps_list
-                            },
-                            "skipped": skipped,
+            print(f"  Bitrate sweep [{idx}/{len(normalized_clips)}] processed {vid}", flush=True)
+            if use_frozen_oof and res_file is not None:
+                _atomic_write_json(
+                    res_file,
+                    {
+                        "per_bitrate_clips": {
+                            str(k): list(per_clip_scores[k].values()) for k in kbps_list
                         },
-                    )
+                        "skipped": skipped,
+                    },
+                )
 
         if not use_frozen_oof:
             for kbps in kbps_list:
@@ -1003,7 +1009,7 @@ def run_window_duration_sweep(
 
     roi_by_vid = {}
     meta_by_vid = {}
-    for clip in selected_videos:
+    for idx, clip in enumerate(selected_videos, start=1):
         try:
             rois = get_multi_roi_video_signals(
                 clip["video_path"],
@@ -1014,6 +1020,9 @@ def run_window_duration_sweep(
             )
             roi_by_vid[clip["video_id"]] = rois
             meta_by_vid[clip["video_id"]] = clip
+            if idx % 5 == 0 or idx == len(selected_videos):
+                tag = "cache" if rois.get("from_cache") else "extracted"
+                print(f"  Window sweep [{idx}/{len(selected_videos)}] ({tag}) {clip['video_id']}", flush=True)
         except Exception:
             continue
 
@@ -1529,6 +1538,18 @@ def generate_m4_plots(
     return saved_paths
 
 
+def _load_cached_stage_json(path: Path, label: str) -> dict | None:
+    """Load an already-completed M4 sub-stage JSON file when resuming."""
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        print(f"Resumed Milestone {label} results from {path}")
+        return data
+    except Exception:
+        return None
+
+
 def run_m4(
     dataset_root: str = "data/faceforensics_c23",
     ubfc_root: str | None = None,
@@ -1548,6 +1569,7 @@ def run_m4(
     run_bitrate: bool = True,
     run_window: bool = True,
     run_ubfc: bool = True,
+    resume: bool = True,
     n_boot: int = 1000,
     seed: int = 42,
 ) -> dict:
@@ -1576,15 +1598,21 @@ def run_m4(
         seed=seed,
     )
 
+    corneal_path = m4_root / "m4_corneal_results.json"
     corneal_summary = {}
     if run_corneal:
-        corneal_summary = run_corneal_study(
-            dataset_root=dataset_root,
-            model_path=model_path,
-            results_path=str(m4_root / "m4_corneal_results.json"),
-            max_pairs=corneal_max_pairs,
-            n_boot=n_boot,
-            seed=seed,
+        cached_corneal = _load_cached_stage_json(corneal_path, "4A (Corneal)") if resume else None
+        corneal_summary = (
+            cached_corneal
+            if cached_corneal is not None
+            else run_corneal_study(
+                dataset_root=dataset_root,
+                model_path=model_path,
+                results_path=str(corneal_path),
+                max_pairs=corneal_max_pairs,
+                n_boot=n_boot,
+                seed=seed,
+            )
         )
 
     bitrate_summary = {}
@@ -1600,41 +1628,54 @@ def run_m4(
             fold_models=m2_bundle["fold_models"],
             video_to_fold=m2_bundle["video_to_fold"],
             landmark_cache_dir=str(m4_root / "landmarks"),
-            roi_cache_dir=str(m4_root / "bitrate_signals"),
+            roi_cache_dir=None,
             results_path=str(m4_root / "m4_bitrate_results.json"),
             max_seconds=20.0,
             window_sec=10.0,
             step_sec=5.0,
             target_height=720,
+            preset="ultrafast",
             n_boot=n_boot,
             seed=seed,
-            resume=True,
+            resume=resume,
         )
 
+    window_path = m4_root / "m4_window_results.json"
     window_summary = {}
     if run_window:
-        window_summary = run_window_duration_sweep(
-            dataset_root=dataset_root,
-            model_path=model_path,
-            cache_dir=str(m4_root / "roi_signals_35s"),
-            results_path=str(m4_root / "m4_window_results.json"),
-            window_durations=(10.0, 30.0),
-            max_pairs=window_max_pairs,
-            max_seconds=35.0,
-            n_boot=n_boot,
-            seed=seed,
+        cached_window = _load_cached_stage_json(window_path, "4C (Window)") if resume else None
+        window_summary = (
+            cached_window
+            if cached_window is not None
+            else run_window_duration_sweep(
+                dataset_root=dataset_root,
+                model_path=model_path,
+                cache_dir=str(m4_root / "roi_signals_35s"),
+                results_path=str(window_path),
+                window_durations=(10.0, 30.0),
+                max_pairs=window_max_pairs,
+                max_seconds=35.0,
+                n_boot=n_boot,
+                seed=seed,
+            )
         )
 
+    ubfc_path = m4_root / "m4_ubfc_results.json"
     ubfc_summary = {}
     if run_ubfc and ubfc_root is not None:
-        ubfc_summary = evaluate_ubfc_dataset(
-            ubfc_root=ubfc_root,
-            model_path=model_path,
-            cache_dir=str(m4_root / "ubfc_signals"),
-            results_path=str(m4_root / "m4_ubfc_results.json"),
-            window_durations=(10.0, 15.0, 30.0),
-            n_boot=n_boot,
-            seed=seed,
+        cached_ubfc = _load_cached_stage_json(ubfc_path, "M1 (UBFC)") if resume else None
+        ubfc_summary = (
+            cached_ubfc
+            if cached_ubfc is not None
+            else evaluate_ubfc_dataset(
+                ubfc_root=ubfc_root,
+                model_path=model_path,
+                cache_dir=str(m4_root / "ubfc_signals"),
+                results_path=str(ubfc_path),
+                window_durations=(10.0, 15.0, 30.0),
+                n_boot=n_boot,
+                seed=seed,
+            )
         )
 
     m2_saved = None
