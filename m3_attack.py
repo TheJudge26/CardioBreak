@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 
 import cv2
 import imageio_ffmpeg
@@ -733,6 +734,70 @@ def _score_attacked_video_oof(
     }
 
 
+def _summarize_m3_results(
+    variants: tuple[str, ...],
+    per_clip_by_variant: dict[str, list[dict]],
+    skipped_by_variant: dict[str, list[dict]],
+    attacked_prob_maps: dict[str, dict[str, float]],
+    clean_vpreds: list[dict],
+    clean_auc: float,
+    num_targeted: int,
+    require_nonempty: bool = False,
+) -> dict:
+    """Assemble M3 per-variant attack summary metrics and optionally save JSON."""
+    variant_summaries = {}
+    for v in variants:
+        per_clip = per_clip_by_variant[v]
+        if not per_clip:
+            if require_nonempty:
+                raise RuntimeError(f"All attacked clips failed for variant={v}")
+            continue
+
+        attacked_scores = [
+            attacked_prob_maps[v].get(item["video_id"], item["mean_prob"])
+            for item in clean_vpreds
+        ]
+        attacked_auc = float(
+            roc_auc_score([item["true_label"] for item in clean_vpreds], attacked_scores)
+        )
+        bypass_rate = float(np.mean([c["bypassed"] for c in per_clip]))
+        mean_prob_drop = float(np.mean([c["prob_drop"] for c in per_clip]))
+        mean_psnr_db = float(np.mean([c["mean_psnr_db"] for c in per_clip]))
+
+        variant_summaries[v] = {
+            "num_attacked": len(per_clip),
+            "num_skipped": len(skipped_by_variant[v]),
+            "bypass_rate": bypass_rate,
+            "mean_clean_prob": float(np.mean([c["clean_prob"] for c in per_clip])),
+            "mean_attacked_prob": float(np.mean([c["attacked_prob"] for c in per_clip])),
+            "mean_prob_drop": mean_prob_drop,
+            "clean_video_roc_auc": clean_auc,
+            "attacked_video_roc_auc": attacked_auc,
+            "auc_drop": float(clean_auc - attacked_auc),
+            "mean_psnr_db": mean_psnr_db,
+            "clips": per_clip,
+            "skipped": skipped_by_variant[v],
+        }
+
+    return {
+        "clean_video_roc_auc": clean_auc,
+        "num_tp_fakes_targeted": num_targeted,
+        "variants": variant_summaries,
+    }
+
+
+def _atomic_write_json(path: Path, payload: dict) -> None:
+    """Atomically write JSON results so interrupted runs never leave truncated state."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(".tmp.json")
+    try:
+        tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        tmp_path.replace(path)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink()
+
+
 def run_m3(
     dataset_root: str = "data/faceforensics_c23",
     model_path: str = "models/face_landmarker.task",
@@ -753,6 +818,7 @@ def run_m3(
     target_height: int | None = 720,
     keep_sample_videos: int = 3,
     purge_after_eval: bool = True,
+    resume: bool = True,
     seed: int = 42,
 ) -> dict:
     """Inject synthetic pulses into M2 true-positive fakes across Variants A/B/C and quantify bypass."""
@@ -790,132 +856,150 @@ def run_m3(
 
     clean_prob_by_vid = {v["video_id"]: v["mean_prob"] for v in clean_vpreds}
     out_dir = Path(m3_output_dir)
+    res_file = Path(results_path) if results_path else None
     per_clip_by_variant = {v: [] for v in variants}
     skipped_by_variant = {v: [] for v in variants}
     attacked_prob_maps = {v: {} for v in variants}
+    done_by_variant = {v: set() for v in variants}
 
-    for clip_num, target in enumerate(tp_targets, start=1):
-        vid = target["video_id"]
-        clip_meta = m2_bundle["video_meta"][vid]
-        fold_idx = m2_bundle["video_to_fold"][vid]
-        fold_model = m2_bundle["fold_models"][fold_idx]
-
-        safe_stem = Path(vid.replace("/", "__")).stem
-        variant_paths = {
-            v: str(out_dir / v / f"{safe_stem}_{v}.mkv") for v in variants
-        }
-        clip_bpm = float(bpm + ((clip_num * 5) % 21) - 10)  # 62..82 BPM spread
-
+    if resume and res_file is not None and res_file.is_file():
         try:
-            inj_results = inject_variants_into_video(
-                clip_meta["video_path"],
-                variant_paths,
-                model_path=model_path,
-                bpm=clip_bpm,
-                amplitude=amplitude,
-                max_seconds=attack_max_seconds,
-                target_height=target_height,
-                export_format="ffv1",
-                seed=seed + clip_num * 100,
-            )
-        except Exception as exc:
-            for v in variants:
-                skipped_by_variant[v].append({"video_id": vid, "reason": str(exc)})
-                p = Path(variant_paths[v])
-                if p.exists() and purge_after_eval:
-                    p.unlink()
-            print(f"  [{clip_num}/{len(tp_targets)}] Skipped {vid}: {exc}")
-            continue
+            saved = json.loads(res_file.read_text(encoding="utf-8"))
+            if abs(float(saved.get("clean_video_roc_auc", -1.0)) - clean_auc) < 1e-6:
+                for v in variants:
+                    v_data = saved.get("variants", {}).get(v, {})
+                    for clip_rec in v_data.get("clips", []):
+                        vid_id = clip_rec["video_id"]
+                        per_clip_by_variant[v].append(clip_rec)
+                        attacked_prob_maps[v][vid_id] = float(clip_rec["attacked_prob"])
+                        done_by_variant[v].add(vid_id)
+                resumed_n = min(len(done_by_variant[v]) for v in variants)
+                if resumed_n > 0:
+                    print(f"Resumed {resumed_n}/{len(tp_targets)} already-completed clips from {res_file}")
+        except Exception:
+            pass
 
-        for v in variants:
-            mkv_path = Path(variant_paths[v])
+    # Write transient purged FFV1 files to fast local temp storage to avoid Drive FUSE stalls.
+    with tempfile.TemporaryDirectory(prefix="cardiobreak_m3_") as tmp_root:
+        tmp_dir = Path(tmp_root)
+
+        for clip_num, target in enumerate(tp_targets, start=1):
+            vid = target["video_id"]
+            pending_variants = tuple(v for v in variants if vid not in done_by_variant[v])
+            if not pending_variants:
+                continue
+
+            clip_meta = m2_bundle["video_meta"][vid]
+            fold_idx = m2_bundle["video_to_fold"][vid]
+            fold_model = m2_bundle["fold_models"][fold_idx]
+
+            safe_stem = Path(vid.replace("/", "__")).stem
+            use_local_tmp = purge_after_eval and clip_num > keep_sample_videos
+            base_dir = tmp_dir if use_local_tmp else out_dir
+            variant_paths = {
+                v: str(base_dir / v / f"{safe_stem}_{v}.mkv") for v in pending_variants
+            }
+            clip_bpm = float(bpm + ((clip_num * 5) % 21) - 10)  # 62..82 BPM spread
+
             try:
-                score_info = _score_attacked_video_oof(
-                    str(mkv_path),
-                    fold_model=fold_model,
+                inj_results = inject_variants_into_video(
+                    clip_meta["video_path"],
+                    variant_paths,
                     model_path=model_path,
-                    cache_dir=m3_cache_dir,
-                    window_sec=window_sec,
-                    step_sec=step_sec,
+                    bpm=clip_bpm,
+                    amplitude=amplitude,
                     max_seconds=attack_max_seconds,
                     target_height=target_height,
+                    export_format="ffv1",
+                    seed=seed + clip_num * 100,
                 )
             except Exception as exc:
-                skipped_by_variant[v].append({"video_id": vid, "reason": str(exc)})
+                for v in pending_variants:
+                    skipped_by_variant[v].append({"video_id": vid, "reason": str(exc)})
+                    p = Path(variant_paths[v])
+                    if p.exists() and purge_after_eval:
+                        p.unlink()
+                print(f"  [{clip_num}/{len(tp_targets)}] Skipped {vid}: {exc}", flush=True)
                 continue
-            finally:
-                if purge_after_eval and clip_num > keep_sample_videos and mkv_path.exists():
-                    mkv_path.unlink()
 
-            clean_p = clean_prob_by_vid[vid]
-            attacked_prob_maps[v][vid] = score_info["mean_prob"]
-            per_clip_by_variant[v].append(
-                {
-                    "video_id": vid,
-                    "clean_prob": clean_p,
-                    "attacked_prob": score_info["mean_prob"],
-                    "prob_drop": float(clean_p - score_info["mean_prob"]),
-                    "bypassed": score_info["bypassed"],
-                    "mean_psnr_db": inj_results[v]["mean_psnr_db"],
-                    "bpm": clip_bpm,
-                }
-            )
+            for v in pending_variants:
+                mkv_path = Path(variant_paths[v])
+                try:
+                    score_info = _score_attacked_video_oof(
+                        str(mkv_path),
+                        fold_model=fold_model,
+                        model_path=model_path,
+                        cache_dir=m3_cache_dir,
+                        window_sec=window_sec,
+                        step_sec=step_sec,
+                        max_seconds=attack_max_seconds,
+                        target_height=target_height,
+                    )
+                except Exception as exc:
+                    skipped_by_variant[v].append({"video_id": vid, "reason": str(exc)})
+                    continue
+                finally:
+                    if purge_after_eval and clip_num > keep_sample_videos and mkv_path.exists():
+                        mkv_path.unlink()
 
-        if clip_num % 5 == 0 or clip_num == len(tp_targets):
+                clean_p = clean_prob_by_vid[vid]
+                attacked_prob_maps[v][vid] = score_info["mean_prob"]
+                per_clip_by_variant[v].append(
+                    {
+                        "video_id": vid,
+                        "clean_prob": clean_p,
+                        "attacked_prob": score_info["mean_prob"],
+                        "prob_drop": float(clean_p - score_info["mean_prob"]),
+                        "bypassed": score_info["bypassed"],
+                        "mean_psnr_db": inj_results[v]["mean_psnr_db"],
+                        "bpm": clip_bpm,
+                    }
+                )
+                done_by_variant[v].add(vid)
+
             status_parts = [
                 f"{v}={np.mean([c['bypassed'] for c in per_clip_by_variant[v]]) * 100:.1f}%"
                 if per_clip_by_variant[v]
                 else f"{v}=N/A"
                 for v in variants
             ]
-            print(f"  [{clip_num}/{len(tp_targets)}] Running bypass: " + " | ".join(status_parts))
+            print(
+                f"  [{clip_num}/{len(tp_targets)}] {safe_stem} | Bypass: " + " | ".join(status_parts),
+                flush=True,
+            )
 
-    variant_summaries = {}
-    for v in variants:
-        per_clip = per_clip_by_variant[v]
-        if not per_clip:
-            raise RuntimeError(f"All attacked clips failed for variant={v}")
+            if res_file is not None:
+                partial = _summarize_m3_results(
+                    variants,
+                    per_clip_by_variant,
+                    skipped_by_variant,
+                    attacked_prob_maps,
+                    clean_vpreds,
+                    clean_auc,
+                    len(tp_targets),
+                    require_nonempty=False,
+                )
+                _atomic_write_json(res_file, partial)
 
-        attacked_scores = [
-            attacked_prob_maps[v].get(item["video_id"], item["mean_prob"])
-            for item in clean_vpreds
-        ]
-        attacked_auc = float(
-            roc_auc_score([item["true_label"] for item in clean_vpreds], attacked_scores)
-        )
-        bypass_rate = float(np.mean([c["bypassed"] for c in per_clip]))
-        mean_prob_drop = float(np.mean([c["prob_drop"] for c in per_clip]))
-        mean_psnr_db = float(np.mean([c["mean_psnr_db"] for c in per_clip]))
-
-        variant_summaries[v] = {
-            "num_attacked": len(per_clip),
-            "num_skipped": len(skipped_by_variant[v]),
-            "bypass_rate": bypass_rate,
-            "mean_clean_prob": float(np.mean([c["clean_prob"] for c in per_clip])),
-            "mean_attacked_prob": float(np.mean([c["attacked_prob"] for c in per_clip])),
-            "mean_prob_drop": mean_prob_drop,
-            "clean_video_roc_auc": clean_auc,
-            "attacked_video_roc_auc": attacked_auc,
-            "auc_drop": float(clean_auc - attacked_auc),
-            "mean_psnr_db": mean_psnr_db,
-            "clips": per_clip,
-            "skipped": skipped_by_variant[v],
-        }
+    summary = _summarize_m3_results(
+        variants,
+        per_clip_by_variant,
+        skipped_by_variant,
+        attacked_prob_maps,
+        clean_vpreds,
+        clean_auc,
+        len(tp_targets),
+        require_nonempty=True,
+    )
+    for v, vs in summary["variants"].items():
         print(
-            f"[{v}] Bypass={bypass_rate * 100:.1f}% | "
-            f"ROC-AUC {clean_auc:.4f} -> {attacked_auc:.4f} "
-            f"(Drop={clean_auc - attacked_auc:+.4f}) | Mean PSNR={mean_psnr_db:.1f} dB"
+            f"[{v}] Bypass={vs['bypass_rate'] * 100:.1f}% | "
+            f"ROC-AUC {vs['clean_video_roc_auc']:.4f} -> {vs['attacked_video_roc_auc']:.4f} "
+            f"(Drop={vs['auc_drop']:+.4f}) | Mean PSNR={vs['mean_psnr_db']:.1f} dB"
         )
 
-    summary = {
-        "clean_video_roc_auc": clean_auc,
-        "num_tp_fakes_targeted": len(tp_targets),
-        "variants": variant_summaries,
-    }
-    if results_path:
-        res_file = Path(results_path)
-        res_file.parent.mkdir(parents=True, exist_ok=True)
-        res_file.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    if res_file is not None:
+        _atomic_write_json(res_file, summary)
         print(f"Saved Milestone 3 results to {res_file}")
 
     return summary
