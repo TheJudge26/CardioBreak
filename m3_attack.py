@@ -1,78 +1,924 @@
 """Milestone 3: Red-Team Adversarial Pulse Injection.
 
-Starter skeleton for implementing:
-- Synthetic pulse generators:
+Implements:
+- 8-bit TPDF dithering to preserve sub-LSB physiological signals
+- Escalating synthetic pulse generators:
   * Variant A: Rigid Sine (constant BPM)
-  * Variant B: HRV-Modulated drift
-  * Variant C: Per-patch phase and amplitude jitter
-- 8-bit TPDF dithering to preserve sub-LSB signals
-- Feathered skin alpha matte compositing
-- Measuring attack bypass rate on Milestone 2 detector
+  * Variant B: HRV-Modulated drift (continuous phase integration)
+  * Variant C: Per-patch phase and amplitude jitter across facial skin ROIs
+- Feathered facial skin alpha matte compositing (excluding eyes, eyebrows, mouth)
+- Lossless FFV1 (rgb24) or PNG sequence export without H.264/yuv420p confounds
+- Out-of-fold M2 detector attack bypass evaluation and AUC collapse reporting
 """
 
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import subprocess
+
+import cv2
+import imageio_ffmpeg
 import numpy as np
+from sklearn.metrics import roc_auc_score
+
+from m1_rppg import (
+    calculate_lower_cheek_boundary,
+    calculate_timestamp,
+    create_face_landmarker,
+    create_forehead_roi_mask,
+    create_left_cheek_roi_mask,
+    create_right_cheek_roi_mask,
+    eye_indices,
+    face_oval_indices,
+    forehead_boundaries,
+    get_landmark_points,
+    mouth_indices,
+    smooth_landmark_coordinates,
+)
+from m2_detector import (
+    _aggregate_video_predictions,
+    _build_classifier_pipeline,
+    build_matched_dfd_pairs,
+    discover_dfd_dataset,
+    extract_video_window_features,
+    get_multi_roi_video_signals,
+    split_by_connected_identities,
+)
 
 
-def apply_tpdf_dithering(frame_float: np.ndarray, rng: np.random.Generator = None) -> np.ndarray:
-    """Apply Triangular Probability Density Function (TPDF) noise and round to uint8.
-    
-    TODO:
-    1. Generate u1, u2 ~ Uniform(-0.5, 0.5).
-    2. Compute d = u1 - u2 (symmetric triangular in [-1.0, 1.0]).
-    3. Add noise to floating frame: round(frame_float + d) and clip to [0, 255].
+# Standard MediaPipe 468/478 contour loops for non-skin facial exclusions.
+LEFT_EYE_CONTOUR = (
+    362, 382, 381, 380, 374, 373, 390, 249,
+    263, 466, 388, 387, 386, 385, 384, 398,
+)
+RIGHT_EYE_CONTOUR = (
+    33, 7, 163, 144, 145, 153, 154, 155,
+    133, 173, 157, 158, 159, 160, 161, 246,
+)
+LEFT_EYEBROW_CONTOUR = (336, 296, 334, 293, 300, 276, 283, 282, 295, 285)
+RIGHT_EYEBROW_CONTOUR = (70, 63, 105, 66, 107, 55, 65, 52, 53, 46)
+OUTER_LIPS_CONTOUR = (
+    61, 185, 40, 39, 37, 0, 267, 269, 270, 409,
+    291, 375, 321, 405, 314, 17, 84, 181, 91, 146,
+)
+
+DEFAULT_HEMOGLOBIN_WEIGHTS = (0.3, 1.0, 0.3)  # RGB optical absorption weighting
+M3_ROI_PATCHES = ("forehead", "left_cheek", "right_cheek", "skin_rest")
+
+
+# ============================================================
+# TPDF DITHERING & SYNTHETIC PULSE GENERATORS (VARIANTS A/B/C)
+# ============================================================
+
+
+def _validate_pulse_params(duration_sec: float, fs: float, bpm: float, amplitude: float):
+    """Validate pulse waveform generation parameters."""
+    if not np.isfinite(duration_sec) or duration_sec <= 0:
+        raise ValueError(f"duration_sec must be positive and finite (got {duration_sec})")
+    if not np.isfinite(fs) or fs <= 0:
+        raise ValueError(f"fs must be positive and finite (got {fs})")
+    if not np.isfinite(bpm) or not (42.0 <= bpm <= 180.0):
+        raise ValueError(f"bpm must lie in [42, 180] BPM (got {bpm})")
+    if not np.isfinite(amplitude) or amplitude < 0:
+        raise ValueError(f"amplitude must be non-negative and finite (got {amplitude})")
+
+
+def apply_tpdf_dithering(
+    frame_float: np.ndarray, rng: np.random.Generator | None = None
+) -> np.ndarray:
+    """Apply 8-bit Triangular PDF dithering d = u1 - u2 before rounding and clipping."""
+    arr = np.asarray(frame_float, dtype=np.float64)
+    if arr.size == 0 or not np.all(np.isfinite(arr)):
+        raise ValueError("frame_float must be non-empty and finite")
+
+    gen = np.random.default_rng() if rng is None else rng
+    u1 = gen.uniform(-0.5, 0.5, size=arr.shape)
+    u2 = gen.uniform(-0.5, 0.5, size=arr.shape)
+    dithered = np.rint(arr + (u1 - u2))
+    return np.clip(dithered, 0, 255).astype(np.uint8)
+
+
+def generate_variant_a(
+    duration_sec: float,
+    fs: float = 30.0,
+    bpm: float = 75.0,
+    amplitude: float = 1.0,
+    phase: float = 0.0,
+) -> np.ndarray:
+    """Variant A: Rigid sinusoidal pulse at constant heart rate f0 = bpm / 60."""
+    _validate_pulse_params(duration_sec, fs, bpm, amplitude)
+    n_samples = max(1, int(round(duration_sec * fs)))
+    t = np.arange(n_samples, dtype=np.float64) / float(fs)
+    f0 = float(bpm) / 60.0
+    return amplitude * np.sin(2.0 * np.pi * f0 * t + float(phase))
+
+
+def _hrv_instantaneous_phase(
+    duration_sec: float,
+    fs: float,
+    bpm: float,
+    phase: float = 0.0,
+    hrv_std_hz: float = 0.06,
+    seed: int = 42,
+) -> np.ndarray:
+    """Compute continuous instantaneous phase with slow physiological HRV frequency drift."""
+    n_samples = max(1, int(round(duration_sec * fs)))
+    t = np.arange(n_samples, dtype=np.float64) / float(fs)
+    rng = np.random.default_rng(seed)
+
+    p1 = rng.uniform(0.0, 2.0 * np.pi)
+    p2 = rng.uniform(0.0, 2.0 * np.pi)
+    raw_drift = 0.65 * np.sin(2.0 * np.pi * 0.10 * t + p1) + 0.35 * np.sin(
+        2.0 * np.pi * 0.24 * t + p2
+    )
+    drift_std = float(np.std(raw_drift))
+    delta_f = (hrv_std_hz / drift_std) * raw_drift if drift_std > 1e-12 else 0.0
+
+    f0 = float(bpm) / 60.0
+    inst_freq = np.clip(f0 + delta_f, 0.75, 2.8)
+    dt = 1.0 / float(fs)
+    cum_phase = np.zeros(n_samples, dtype=np.float64)
+    if n_samples > 1:
+        cum_phase[1:] = 2.0 * np.pi * np.cumsum(0.5 * (inst_freq[:-1] + inst_freq[1:]) * dt)
+    return float(phase) + cum_phase
+
+
+def generate_variant_b(
+    duration_sec: float,
+    fs: float = 30.0,
+    bpm: float = 75.0,
+    amplitude: float = 1.0,
+    phase: float = 0.0,
+    hrv_std_hz: float = 0.06,
+    seed: int = 42,
+) -> np.ndarray:
+    """Variant B: HRV-modulated pulse with natural time-varying instantaneous frequency."""
+    _validate_pulse_params(duration_sec, fs, bpm, amplitude)
+    inst_phase = _hrv_instantaneous_phase(
+        duration_sec, fs, bpm, phase=phase, hrv_std_hz=hrv_std_hz, seed=seed
+    )
+    return amplitude * np.sin(inst_phase)
+
+
+def generate_variant_c(
+    duration_sec: float,
+    roi_names: list | tuple = M3_ROI_PATCHES,
+    fs: float = 30.0,
+    bpm: float = 75.0,
+    amplitude: float = 1.0,
+    phase: float = 0.0,
+    hrv_std_hz: float = 0.06,
+    max_phase_offset: float = 0.35,
+    amp_jitter: float = 0.20,
+    seed: int = 42,
+) -> dict[str, np.ndarray]:
+    """Variant C: Per-patch phase and amplitude jitter across facial skin regions."""
+    _validate_pulse_params(duration_sec, fs, bpm, amplitude)
+    if not roi_names:
+        raise ValueError("roi_names cannot be empty")
+
+    rng = np.random.default_rng(seed)
+    base_phase = _hrv_instantaneous_phase(
+        duration_sec, fs, bpm, phase=phase, hrv_std_hz=hrv_std_hz, seed=seed
+    )
+    n_samples = len(base_phase)
+    t = np.arange(n_samples, dtype=np.float64) / float(fs)
+
+    signals = {}
+    for roi in roi_names:
+        static_offset = rng.uniform(-max_phase_offset, max_phase_offset)
+        drift_phase = 0.25 * max_phase_offset * np.sin(
+            2.0 * np.pi * rng.uniform(0.08, 0.22) * t + rng.uniform(0.0, 2.0 * np.pi)
+        )
+        amp_scale = float(1.0 + rng.uniform(-amp_jitter, amp_jitter))
+        signals[str(roi)] = (amplitude * amp_scale) * np.sin(
+            base_phase + static_offset + drift_phase
+        )
+
+    return signals
+
+
+# ============================================================
+# FEATHERED SKIN ALPHA MATTE & LOSSLESS VIDEO INJECTION
+# ============================================================
+
+
+def build_feathered_skin_alpha_maps(
+    coordinates: np.ndarray,
+    width: int,
+    height: int,
+    feather_sigma: float = 7.0,
+) -> dict[str, np.ndarray]:
+    """Construct feathered [0, 1] skin alpha matte and soft facial patch sub-weights.
+
+    Excludes eyes, eyebrows, and mouth contour polygons before Gaussian feathering.
     """
-    # TODO: Implement TPDF dithering
-    raise NotImplementedError("Implement apply_tpdf_dithering")
+    oval_pts = get_landmark_points(coordinates, face_oval_indices, width, height)
+    skin_bin = np.zeros((height, width), dtype=np.uint8)
+    cv2.fillPoly(skin_bin, [oval_pts], 255)
+
+    border_px = max(3, int(round(min(height, width) * 0.008)) | 1)
+    erode_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (border_px, border_px))
+    skin_bin = cv2.erode(skin_bin, erode_kernel, iterations=1)
+
+    excl_mask = np.zeros((height, width), dtype=np.uint8)
+    for indices in (
+        LEFT_EYE_CONTOUR,
+        RIGHT_EYE_CONTOUR,
+        LEFT_EYEBROW_CONTOUR,
+        RIGHT_EYEBROW_CONTOUR,
+        OUTER_LIPS_CONTOUR,
+    ):
+        poly = get_landmark_points(coordinates, list(indices), width, height)
+        cv2.fillPoly(excl_mask, [poly], 255)
+
+    dilate_px = max(3, int(round(min(height, width) * 0.012)) | 1)
+    dilate_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (dilate_px, dilate_px))
+    excl_mask = cv2.dilate(excl_mask, dilate_kernel, iterations=1)
+
+    skin_clean = cv2.bitwise_and(skin_bin, cv2.bitwise_not(excl_mask))
+    skin_alpha = skin_bin.astype(np.float32) / 255.0
+    excl_float = excl_mask.astype(np.float32) / 255.0
+    if feather_sigma > 0:
+        skin_alpha = cv2.GaussianBlur(
+            skin_alpha, (0, 0), sigmaX=feather_sigma, sigmaY=feather_sigma
+        )
+        excl_sigma = min(2.0, float(feather_sigma))
+        excl_soft = cv2.GaussianBlur(
+            excl_float, (0, 0), sigmaX=excl_sigma, sigmaY=excl_sigma
+        )
+    else:
+        excl_soft = excl_float
+    # Multiply after feathering outer oval so cheek/brow blur never bleeds into eyes/mouth.
+    skin_alpha = np.clip(skin_alpha * (1.0 - excl_soft), 0.0, 1.0)
+
+    eye_points = get_landmark_points(coordinates, eye_indices, width, height)
+    mouth_points = get_landmark_points(coordinates, mouth_indices, width, height)
+    lower_cheek_points = calculate_lower_cheek_boundary(eye_points, mouth_points)
+
+    patch_masks = {}
+    for roi_name, fn, anchor in (
+        ("left_cheek", create_left_cheek_roi_mask, lower_cheek_points[1]),
+        ("right_cheek", create_right_cheek_roi_mask, lower_cheek_points[0]),
+    ):
+        try:
+            patch_masks[roi_name] = fn(
+                coordinates, anchor, face_oval_indices, width, height
+            )
+        except RuntimeError:
+            patch_masks[roi_name] = np.zeros((height, width), dtype=np.uint8)
+
+    try:
+        patch_masks["forehead"] = create_forehead_roi_mask(
+            coordinates, forehead_boundaries, width, height
+        )
+    except RuntimeError:
+        patch_masks["forehead"] = np.zeros((height, width), dtype=np.uint8)
+
+    named_union = np.clip(
+        patch_masks["forehead"].astype(np.float32)
+        + patch_masks["left_cheek"].astype(np.float32)
+        + patch_masks["right_cheek"].astype(np.float32),
+        0.0,
+        255.0,
+    )
+    patch_masks["skin_rest"] = np.maximum(
+        skin_clean.astype(np.float32) - named_union, 0.0
+    ).astype(np.uint8)
+
+    soft_patches = {}
+    patch_sigma = max(5.0, float(feather_sigma) * 1.5)
+    weight_sum = np.zeros((height, width), dtype=np.float32)
+    for name in M3_ROI_PATCHES:
+        blurred = cv2.GaussianBlur(
+            patch_masks[name].astype(np.float32) / 255.0,
+            (0, 0),
+            sigmaX=patch_sigma,
+            sigmaY=patch_sigma,
+        )
+        soft_patches[name] = blurred
+        weight_sum += blurred
+
+    safe_sum = np.maximum(weight_sum, 1e-6)
+    fallback_rest = (weight_sum <= 1e-6).astype(np.float32)
+    out = {"skin_alpha": skin_alpha}
+    for name in M3_ROI_PATCHES:
+        norm_w = soft_patches[name] / safe_sum
+        if name == "skin_rest":
+            norm_w = np.where(weight_sum > 1e-6, norm_w, fallback_rest)
+        out[name] = skin_alpha * norm_w
+
+    return out
 
 
-def generate_variant_a(duration_sec: float, fs: float = 30.0, bpm: float = 75.0) -> np.ndarray:
-    """Variant A: Rigid Sine pulse signal.
-    
-    TODO:
-    Generate s(t) = A * sin(2 * pi * f0 * t) with f0 = bpm / 60.
-    """
-    # TODO: Implement Variant A
-    raise NotImplementedError("Implement generate_variant_a")
+def _open_lossless_writer(
+    output_path: Path, width: int, height: int, fps: float, export_format: str
+):
+    """Open lossless FFV1 rgb24 subprocess writer or prepare PNG sequence output dir."""
+    fmt = export_format.lower().strip()
+    if fmt == "png_sequence":
+        output_path.mkdir(parents=True, exist_ok=True)
+        return None
+    if fmt != "ffv1":
+        raise ValueError(f"Unsupported lossless export_format: {export_format}")
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+    cmd = [
+        ffmpeg_exe,
+        "-y",
+        "-loglevel",
+        "error",
+        "-f",
+        "rawvideo",
+        "-vcodec",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-s",
+        f"{width}x{height}",
+        "-r",
+        f"{fps:.6f}",
+        "-i",
+        "pipe:0",
+        "-c:v",
+        "ffv1",
+        "-pix_fmt",
+        "rgb24",
+        str(output_path),
+    ]
+    return subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
-def generate_variant_b(duration_sec: float, fs: float = 30.0, bpm: float = 75.0) -> np.ndarray:
-    """Variant B: HRV-Modulated pulse signal.
-    
-    TODO:
-    Add low-frequency instantaneous frequency drift Delta_f_HRV(t) and integrate phase.
-    """
-    # TODO: Implement Variant B
-    raise NotImplementedError("Implement generate_variant_b")
+def _generate_variant_waveforms(
+    variant: str, duration_sec: float, fps: float, bpm: float, amplitude: float, seed: int
+):
+    """Dispatch Variant A, B, or C pulse signal synthesis."""
+    key = variant.lower().strip()
+    if key in ("a", "variant_a"):
+        return {"scalar": generate_variant_a(duration_sec, fs=fps, bpm=bpm, amplitude=amplitude)}
+    if key in ("b", "variant_b"):
+        return {
+            "scalar": generate_variant_b(
+                duration_sec, fs=fps, bpm=bpm, amplitude=amplitude, seed=seed
+            )
+        }
+    if key in ("c", "variant_c"):
+        return generate_variant_c(
+            duration_sec,
+            roi_names=M3_ROI_PATCHES,
+            fs=fps,
+            bpm=bpm,
+            amplitude=amplitude,
+            seed=seed,
+        )
+    raise ValueError(f"Unsupported attack variant: {variant}")
 
 
-def generate_variant_c(duration_sec: float, roi_names: list, fs: float = 30.0, bpm: float = 75.0) -> dict:
-    """Variant C: Per-patch phase and amplitude jitter.
-    
-    TODO:
-    Generate separate pulse signal for each facial skin ROI with small smooth
-    phase offsets (delta_phi_k) and amplitude scaling factors (a_k).
-    """
-    # TODO: Implement Variant C
-    raise NotImplementedError("Implement generate_variant_c")
+def inject_variants_into_video(
+    video_path: str,
+    variant_outputs: dict[str, str],
+    model_path: str = "models/face_landmarker.task",
+    bpm: float = 75.0,
+    amplitude: float = 1.5,
+    max_seconds: float | None = 15.0,
+    target_height: int | None = 720,
+    feather_sigma: float = 7.0,
+    rgb_weights: tuple[float, float, float] = DEFAULT_HEMOGLOBIN_WEIGHTS,
+    export_format: str = "ffv1",
+    seed: int = 42,
+) -> dict[str, dict]:
+    """Inject one or more pulse variants in a single landmark pass and export losslessly."""
+    import mediapipe as mp
+
+    if not variant_outputs:
+        raise ValueError("variant_outputs cannot be empty")
+
+    in_path = Path(video_path)
+    weights_rgb = np.asarray(rgb_weights, dtype=np.float64).reshape(1, 1, 3)
+
+    cap = cv2.VideoCapture(str(in_path))
+    if not cap.isOpened():
+        cap.release()
+        raise RuntimeError(f"Could not open video: {in_path}")
+
+    fps = float(cap.get(cv2.CAP_PROP_FPS))
+    raw_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    raw_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    total_frames_prop = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    if not np.isfinite(fps) or fps <= 0 or raw_w <= 0 or raw_h <= 0:
+        cap.release()
+        raise ValueError(f"Invalid video metadata for {in_path}: fps={fps}, {raw_w}x{raw_h}")
+
+    if target_height is not None and raw_h > target_height:
+        scale = target_height / float(raw_h)
+        out_w = max(2, (int(round(raw_w * scale)) // 2) * 2)
+        out_h = target_height
+    else:
+        out_w, out_h = raw_w, raw_h
+
+    max_frames = (
+        max(1, int(round(max_seconds * fps)))
+        if max_seconds is not None and max_seconds > 0
+        else None
+    )
+    buffer_extra = int(round(5.0 * fps)) if max_frames is None else 0
+    est_frames = (max_frames or max(total_frames_prop, int(round(15.0 * fps)))) + buffer_extra
+
+    variant_keys = list(variant_outputs)
+    waveforms_map = {
+        v: _generate_variant_waveforms(
+            v,
+            duration_sec=float(est_frames) / fps,
+            fps=fps,
+            bpm=bpm,
+            amplitude=amplitude,
+            seed=seed + idx,
+        )
+        for idx, v in enumerate(variant_keys)
+    }
+
+    landmarker = None
+    writers = {}
+    rngs = {v: np.random.default_rng(seed + idx) for idx, v in enumerate(variant_keys)}
+    mse_accums = {v: 0.0 for v in variant_keys}
+
+    frame_index = 0
+    detected_frames = 0
+    last_timestamp_ms = -1
+    previous_coords = None
+    last_maps = None
+
+    try:
+        landmarker = create_face_landmarker(model_path, auto_download=True, min_detection_confidence=0.35)
+        for v, out_p in variant_outputs.items():
+            writers[v] = _open_lossless_writer(Path(out_p), out_w, out_h, fps, export_format)
+
+        while max_frames is None or frame_index < max_frames:
+            ret, bgr = cap.read()
+            if not ret:
+                break
+
+            if (bgr.shape[1], bgr.shape[0]) != (out_w, out_h):
+                bgr = cv2.resize(bgr, (out_w, out_h), interpolation=cv2.INTER_AREA)
+
+            rgb_u8 = np.ascontiguousarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+            current_ms = calculate_timestamp(frame_index, fps)
+            timestamp_ms = max(current_ms, last_timestamp_ms + 1)
+            last_timestamp_ms = timestamp_ms
+
+            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_u8)
+            result = landmarker.detect_for_video(mp_image, timestamp_ms)
+
+            if result.face_landmarks:
+                smoothed = smooth_landmark_coordinates(
+                    result.face_landmarks[0], previous_coords, smoothing_factor=0.7
+                )
+                previous_coords = smoothed
+                alpha_maps = build_feathered_skin_alpha_maps(
+                    smoothed, out_w, out_h, feather_sigma=feather_sigma
+                )
+                last_maps = alpha_maps
+                detected_frames += 1
+            else:
+                previous_coords = None
+                alpha_maps = last_maps
+
+            rgb_f64 = rgb_u8.astype(np.float64)
+            for v in variant_keys:
+                w_dict = waveforms_map[v]
+                w_len = len(next(iter(w_dict.values())))
+                if alpha_maps is not None and frame_index < w_len:
+                    if "scalar" in w_dict:
+                        spatial_pulse = alpha_maps["skin_alpha"] * float(
+                            w_dict["scalar"][frame_index]
+                        )
+                    else:
+                        spatial_pulse = np.zeros((out_h, out_w), dtype=np.float64)
+                        for patch_name in M3_ROI_PATCHES:
+                            spatial_pulse += alpha_maps[patch_name] * float(
+                                w_dict[patch_name][frame_index]
+                            )
+                    modulated = rgb_f64 + spatial_pulse[..., None] * weights_rgb
+                    out_rgb_u8 = apply_tpdf_dithering(modulated, rng=rngs[v])
+                else:
+                    out_rgb_u8 = rgb_u8
+
+                diff = out_rgb_u8.astype(np.float64) - rgb_f64
+                mse_accums[v] += float(np.mean(diff * diff))
+
+                proc = writers[v]
+                if proc is not None:
+                    proc.stdin.write(out_rgb_u8.tobytes())
+                else:
+                    out_bgr = cv2.cvtColor(out_rgb_u8, cv2.COLOR_RGB2BGR)
+                    cv2.imwrite(
+                        str(Path(variant_outputs[v]) / f"frame_{frame_index:06d}.png"),
+                        out_bgr,
+                    )
+
+            frame_index += 1
+    finally:
+        cap.release()
+        if landmarker is not None:
+            landmarker.close()
+        errors = []
+        for v, proc in writers.items():
+            if proc is not None:
+                try:
+                    if proc.stdin is not None:
+                        proc.stdin.close()
+                except Exception:
+                    pass
+                stderr_bytes = b""
+                if proc.stderr is not None:
+                    try:
+                        stderr_bytes = proc.stderr.read()
+                    finally:
+                        proc.stderr.close()
+                ret_code = proc.wait()
+                if ret_code != 0:
+                    errors.append(
+                        f"{v} (code {ret_code}): {stderr_bytes.decode('utf-8', errors='replace')}"
+                    )
+        if errors:
+            raise RuntimeError("FFmpeg FFV1 export failed: " + "; ".join(errors))
+
+    if frame_index == 0:
+        raise RuntimeError(f"No frames processed from {in_path}")
+
+    results = {}
+    for v in variant_keys:
+        mean_mse = mse_accums[v] / frame_index
+        mean_psnr_db = float(10.0 * np.log10((255.0 ** 2) / max(mean_mse, 1e-12)))
+        results[v] = {
+            "input_video": str(in_path),
+            "output_path": str(variant_outputs[v]),
+            "variant": v,
+            "export_format": export_format,
+            "bpm": float(bpm),
+            "amplitude": float(amplitude),
+            "fps": fps,
+            "num_frames": frame_index,
+            "detected_frames": detected_frames,
+            "mean_psnr_db": mean_psnr_db,
+        }
+    return results
 
 
-def inject_pulse_into_video(video_path: str, output_path: str, variant: str = "variant_b"):
-    """Inject synthetic pulse into a fake video and export losslessly (FFV1 rgb24 or PNG sequence).
-    
-    TODO:
-    1. Read input video frames.
-    2. Extract facial skin alpha matte and apply Gaussian feathering.
-    3. Multiply pulse modulation by hemoglobin RGB weights [0.3, 1.0, 0.3].
-    4. Add TPDF dithering and save losslessly without re-encoding to H.264.
-    """
-    # TODO: Implement pulse injection
-    raise NotImplementedError("Implement inject_pulse_into_video")
+def inject_pulse_into_video(
+    video_path: str,
+    output_path: str,
+    variant: str = "variant_b",
+    model_path: str = "models/face_landmarker.task",
+    bpm: float = 75.0,
+    amplitude: float = 1.5,
+    max_seconds: float | None = 15.0,
+    target_height: int | None = 720,
+    feather_sigma: float = 7.0,
+    rgb_weights: tuple[float, float, float] = DEFAULT_HEMOGLOBIN_WEIGHTS,
+    export_format: str = "ffv1",
+    seed: int = 42,
+) -> dict:
+    """Inject synthetic pulse into a fake video and export losslessly (FFV1 rgb24 or PNG sequence)."""
+    return inject_variants_into_video(
+        video_path=video_path,
+        variant_outputs={variant: output_path},
+        model_path=model_path,
+        bpm=bpm,
+        amplitude=amplitude,
+        max_seconds=max_seconds,
+        target_height=target_height,
+        feather_sigma=feather_sigma,
+        rgb_weights=rgb_weights,
+        export_format=export_format,
+        seed=seed,
+    )[variant]
 
 
-def run_m3():
-    """TODO: Inject synthetic pulses into true-positive fakes and re-test on Milestone 2 detector."""
+# ============================================================
+# END-TO-END MILESTONE 3 RED-TEAM EVALUATION
+# ============================================================
+
+
+def _fit_frozen_m2_fold_models(
+    dataset_root: str,
+    model_path: str,
+    m2_cache_dir: str,
+    max_pairs: int | None,
+    max_seconds: float | None,
+    window_sec: float,
+    step_sec: float,
+    n_splits: int,
+    target_height: int | None,
+    seed: int,
+):
+    """Rebuild M2's 5-fold connected-component models and clean OOF baseline cleanly."""
+    clips = discover_dfd_dataset(dataset_root)
+    selected_videos, _ = build_matched_dfd_pairs(
+        clips, max_pairs=max_pairs, n_splits=n_splits, seed=seed
+    )
+
+    X_list, y_list, pair_list, vid_list = [], [], [], []
+    video_meta = {}
+    for clip in selected_videos:
+        try:
+            rois = get_multi_roi_video_signals(
+                clip["video_path"],
+                model_path,
+                cache_dir=m2_cache_dir,
+                max_seconds=max_seconds,
+                target_height=target_height,
+            )
+            x_c, x_p = extract_video_window_features(
+                rois, window_sec=window_sec, step_sec=step_sec
+            )
+        except Exception:
+            continue
+        if len(x_c) == 0:
+            continue
+
+        x_full = np.hstack([x_c, x_p])
+        n_w = len(x_full)
+        X_list.append(x_full)
+        y_list.append(np.full(n_w, clip["label"], dtype=np.int64))
+        pair_meta = {
+            "source_id": clip["source_id"],
+            "target_id": clip["target_id"],
+            "label": clip["label"],
+        }
+        pair_list.extend([pair_meta] * n_w)
+        vid_list.extend([clip["video_id"]] * n_w)
+        video_meta[clip["video_id"]] = clip
+
+    X_all = np.vstack(X_list)
+    y_all = np.concatenate(y_list)
+    folds = split_by_connected_identities(pair_list, n_splits=n_splits, seed=seed)
+
+    fold_models = []
+    video_to_fold = {}
+    oof_probs = np.zeros(len(y_all), dtype=np.float64)
+    oof_votes = np.zeros(len(y_all), dtype=np.int64)
+
+    for fold_idx, (tr_idx, te_idx) in enumerate(folds):
+        pipe = _build_classifier_pipeline("logreg", seed=seed + fold_idx)
+        pipe.fit(X_all[tr_idx], y_all[tr_idx])
+        fold_models.append(pipe)
+
+        probs = pipe.predict_proba(X_all[te_idx])[:, 1]
+        oof_probs[te_idx] = probs
+        oof_votes[te_idx] = (probs >= 0.5).astype(np.int64)
+        for idx in te_idx:
+            video_to_fold[vid_list[idx]] = fold_idx
+
+    clean_vpreds = _aggregate_video_predictions(vid_list, y_all, oof_probs, oof_votes)
+    clean_tp_fakes = sorted(
+        (v for v in clean_vpreds if v["is_true_positive_fake"]),
+        key=lambda item: item["mean_prob"],
+        reverse=True,
+    )
+
+    return {
+        "fold_models": fold_models,
+        "video_to_fold": video_to_fold,
+        "clean_video_predictions": clean_vpreds,
+        "clean_tp_fakes": clean_tp_fakes,
+        "video_meta": video_meta,
+    }
+
+
+def _score_attacked_video_oof(
+    attacked_video_path: str,
+    fold_model,
+    model_path: str,
+    cache_dir: str,
+    window_sec: float,
+    step_sec: float,
+    max_seconds: float | None,
+    target_height: int | None,
+) -> dict:
+    """Re-extract M2 CHROM+PLV+Pivot features from an attacked clip and score via frozen OOF model."""
+    rois = get_multi_roi_video_signals(
+        attacked_video_path,
+        model_path,
+        cache_dir=cache_dir,
+        max_seconds=max_seconds,
+        target_height=target_height,
+    )
+    x_c, x_p = extract_video_window_features(
+        rois, window_sec=window_sec, step_sec=step_sec
+    )
+    if len(x_c) == 0:
+        raise RuntimeError(f"No valid M2 windows extracted from attacked clip {attacked_video_path}")
+
+    x_full = np.hstack([x_c, x_p])
+    probs = fold_model.predict_proba(x_full)[:, 1]
+    votes = (probs >= 0.5).astype(np.int64)
+    mean_prob = float(np.mean(probs))
+    vote_frac = float(np.mean(votes))
+    if vote_frac > 0.5:
+        pred_label = 1
+    elif vote_frac < 0.5:
+        pred_label = 0
+    else:
+        pred_label = 1 if mean_prob >= 0.5 else 0
+
+    return {
+        "mean_prob": mean_prob,
+        "vote_fraction": vote_frac,
+        "pred_label": int(pred_label),
+        "bypassed": bool(pred_label == 0),
+        "num_windows": int(len(probs)),
+    }
+
+
+def run_m3(
+    dataset_root: str = "data/faceforensics_c23",
+    model_path: str = "models/face_landmarker.task",
+    m2_cache_dir: str = "cache/m2_roi_signals",
+    m3_output_dir: str = "data/injected_samples",
+    m3_cache_dir: str = "cache/m3_roi_signals",
+    results_path: str = "cache/m3_results.json",
+    variants: tuple[str, ...] = ("variant_a", "variant_b", "variant_c"),
+    max_clips: int | None = None,
+    m2_max_pairs: int | None = 80,
+    m2_max_seconds: float | None = 20.0,
+    attack_max_seconds: float = 15.0,
+    window_sec: float = 10.0,
+    step_sec: float = 5.0,
+    bpm: float = 72.0,
+    amplitude: float = 1.5,
+    n_splits: int = 5,
+    target_height: int | None = 720,
+    keep_sample_videos: int = 3,
+    purge_after_eval: bool = True,
+    seed: int = 42,
+) -> dict:
+    """Inject synthetic pulses into M2 true-positive fakes across Variants A/B/C and quantify bypass."""
     print("Running Milestone 3...")
-    # TODO: Add your attack code here
+    m2_bundle = _fit_frozen_m2_fold_models(
+        dataset_root=dataset_root,
+        model_path=model_path,
+        m2_cache_dir=m2_cache_dir,
+        max_pairs=m2_max_pairs,
+        max_seconds=m2_max_seconds,
+        window_sec=window_sec,
+        step_sec=step_sec,
+        n_splits=n_splits,
+        target_height=target_height,
+        seed=seed,
+    )
+
+    clean_vpreds = m2_bundle["clean_video_predictions"]
+    clean_auc = float(
+        roc_auc_score(
+            [v["true_label"] for v in clean_vpreds],
+            [v["mean_prob"] for v in clean_vpreds],
+        )
+    )
+    tp_targets = m2_bundle["clean_tp_fakes"]
+    if max_clips is not None:
+        tp_targets = tp_targets[:max_clips]
+    if not tp_targets:
+        raise RuntimeError("No true-positive fake videos available from Milestone 2.")
+
+    print(
+        f"Clean M2 Video ROC-AUC={clean_auc:.4f} | Attacking {len(tp_targets)} "
+        f"true-positive fakes across {len(variants)} variants in single-pass mode..."
+    )
+
+    clean_prob_by_vid = {v["video_id"]: v["mean_prob"] for v in clean_vpreds}
+    out_dir = Path(m3_output_dir)
+    per_clip_by_variant = {v: [] for v in variants}
+    skipped_by_variant = {v: [] for v in variants}
+    attacked_prob_maps = {v: {} for v in variants}
+
+    for clip_num, target in enumerate(tp_targets, start=1):
+        vid = target["video_id"]
+        clip_meta = m2_bundle["video_meta"][vid]
+        fold_idx = m2_bundle["video_to_fold"][vid]
+        fold_model = m2_bundle["fold_models"][fold_idx]
+
+        safe_stem = Path(vid.replace("/", "__")).stem
+        variant_paths = {
+            v: str(out_dir / v / f"{safe_stem}_{v}.mkv") for v in variants
+        }
+        clip_bpm = float(bpm + ((clip_num * 5) % 21) - 10)  # 62..82 BPM spread
+
+        try:
+            inj_results = inject_variants_into_video(
+                clip_meta["video_path"],
+                variant_paths,
+                model_path=model_path,
+                bpm=clip_bpm,
+                amplitude=amplitude,
+                max_seconds=attack_max_seconds,
+                target_height=target_height,
+                export_format="ffv1",
+                seed=seed + clip_num * 100,
+            )
+        except Exception as exc:
+            for v in variants:
+                skipped_by_variant[v].append({"video_id": vid, "reason": str(exc)})
+                p = Path(variant_paths[v])
+                if p.exists() and purge_after_eval:
+                    p.unlink()
+            print(f"  [{clip_num}/{len(tp_targets)}] Skipped {vid}: {exc}")
+            continue
+
+        for v in variants:
+            mkv_path = Path(variant_paths[v])
+            try:
+                score_info = _score_attacked_video_oof(
+                    str(mkv_path),
+                    fold_model=fold_model,
+                    model_path=model_path,
+                    cache_dir=m3_cache_dir,
+                    window_sec=window_sec,
+                    step_sec=step_sec,
+                    max_seconds=attack_max_seconds,
+                    target_height=target_height,
+                )
+            except Exception as exc:
+                skipped_by_variant[v].append({"video_id": vid, "reason": str(exc)})
+                continue
+            finally:
+                if purge_after_eval and clip_num > keep_sample_videos and mkv_path.exists():
+                    mkv_path.unlink()
+
+            clean_p = clean_prob_by_vid[vid]
+            attacked_prob_maps[v][vid] = score_info["mean_prob"]
+            per_clip_by_variant[v].append(
+                {
+                    "video_id": vid,
+                    "clean_prob": clean_p,
+                    "attacked_prob": score_info["mean_prob"],
+                    "prob_drop": float(clean_p - score_info["mean_prob"]),
+                    "bypassed": score_info["bypassed"],
+                    "mean_psnr_db": inj_results[v]["mean_psnr_db"],
+                    "bpm": clip_bpm,
+                }
+            )
+
+        if clip_num % 5 == 0 or clip_num == len(tp_targets):
+            status_parts = [
+                f"{v}={np.mean([c['bypassed'] for c in per_clip_by_variant[v]]) * 100:.1f}%"
+                if per_clip_by_variant[v]
+                else f"{v}=N/A"
+                for v in variants
+            ]
+            print(f"  [{clip_num}/{len(tp_targets)}] Running bypass: " + " | ".join(status_parts))
+
+    variant_summaries = {}
+    for v in variants:
+        per_clip = per_clip_by_variant[v]
+        if not per_clip:
+            raise RuntimeError(f"All attacked clips failed for variant={v}")
+
+        attacked_scores = [
+            attacked_prob_maps[v].get(item["video_id"], item["mean_prob"])
+            for item in clean_vpreds
+        ]
+        attacked_auc = float(
+            roc_auc_score([item["true_label"] for item in clean_vpreds], attacked_scores)
+        )
+        bypass_rate = float(np.mean([c["bypassed"] for c in per_clip]))
+        mean_prob_drop = float(np.mean([c["prob_drop"] for c in per_clip]))
+        mean_psnr_db = float(np.mean([c["mean_psnr_db"] for c in per_clip]))
+
+        variant_summaries[v] = {
+            "num_attacked": len(per_clip),
+            "num_skipped": len(skipped_by_variant[v]),
+            "bypass_rate": bypass_rate,
+            "mean_clean_prob": float(np.mean([c["clean_prob"] for c in per_clip])),
+            "mean_attacked_prob": float(np.mean([c["attacked_prob"] for c in per_clip])),
+            "mean_prob_drop": mean_prob_drop,
+            "clean_video_roc_auc": clean_auc,
+            "attacked_video_roc_auc": attacked_auc,
+            "auc_drop": float(clean_auc - attacked_auc),
+            "mean_psnr_db": mean_psnr_db,
+            "clips": per_clip,
+            "skipped": skipped_by_variant[v],
+        }
+        print(
+            f"[{v}] Bypass={bypass_rate * 100:.1f}% | "
+            f"ROC-AUC {clean_auc:.4f} -> {attacked_auc:.4f} "
+            f"(Drop={clean_auc - attacked_auc:+.4f}) | Mean PSNR={mean_psnr_db:.1f} dB"
+        )
+
+    summary = {
+        "clean_video_roc_auc": clean_auc,
+        "num_tp_fakes_targeted": len(tp_targets),
+        "variants": variant_summaries,
+    }
+    if results_path:
+        res_file = Path(results_path)
+        res_file.parent.mkdir(parents=True, exist_ok=True)
+        res_file.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        print(f"Saved Milestone 3 results to {res_file}")
+
+    return summary
 
 
 if __name__ == "__main__":
