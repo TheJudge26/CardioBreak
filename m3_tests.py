@@ -15,17 +15,24 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from m1_rppg import estimate_bpm_fft, extract_chrom, filter_rppg
+from m1_rppg import (
+    estimate_bpm_fft,
+    extract_chrom,
+    extract_multi_roi_rgb_signals,
+    filter_rppg,
+)
 from m2_tests import _synthesize_roi_pulse_video, build_mock_face_landmarks
 from m3_attack import (
     DEFAULT_HEMOGLOBIN_WEIGHTS,
     M3_ROI_PATCHES,
+    _extract_rois_from_video_with_coords,
     apply_tpdf_dithering,
     build_feathered_skin_alpha_maps,
     generate_variant_a,
     generate_variant_b,
     generate_variant_c,
     inject_pulse_into_video,
+    inject_variants_into_video,
     run_m3,
 )
 
@@ -203,6 +210,123 @@ class TestSkinAlphaMatteAndLosslessExport(unittest.TestCase):
             chrom = extract_chrom(np.asarray(forehead_rgb), fs=dec_fps, low_hz=0.7, high_hz=3.0)
             recovered_bpm = estimate_bpm_fft(chrom, fs=dec_fps)
             self.assertLess(abs(recovered_bpm - 78.0), 8.0)
+
+    def test_tracked_coords_extraction_matches_full_pipeline_and_caches(self):
+        landmarks_frame = build_mock_face_landmarks()
+
+        class FakeLandmarkerWithDropout:
+            def __init__(self, drop_idx: int = 10):
+                self.calls = 0
+                self.drop_idx = drop_idx
+
+            def detect_for_video(self, mp_image, timestamp_ms):
+                idx = self.calls
+                self.calls += 1
+                if idx == self.drop_idx:
+                    return SimpleNamespace(face_landmarks=[])
+                return SimpleNamespace(face_landmarks=[landmarks_frame])
+
+            def close(self):
+                pass
+
+        fake_mp = SimpleNamespace(
+            Image=lambda image_format, data: data,
+            ImageFormat=SimpleNamespace(SRGB=1),
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            in_avi = root / "in.avi"
+            out_mkv = root / "out_a.mkv"
+            cache_dir = root / "m3_cache"
+            model_path = root / "dummy.task"
+            model_path.write_bytes(b"model")
+
+            fps = 30.0
+            n_frames = 60
+            writer = cv2.VideoWriter(str(in_avi), cv2.VideoWriter_fourcc(*"MJPG"), fps, (320, 240))
+            self.assertTrue(writer.isOpened())
+            try:
+                bgr = np.full((240, 320, 3), (120, 142, 178), dtype=np.uint8)
+                for _ in range(n_frames):
+                    writer.write(bgr)
+            finally:
+                writer.release()
+
+            tracked_coords = [np.zeros((1, 2))]  # Pre-populated to verify clear() behavior
+            with (
+                patch.dict(sys.modules, {"mediapipe": fake_mp}),
+                patch("m3_attack.create_face_landmarker", return_value=FakeLandmarkerWithDropout()),
+            ):
+                inject_variants_into_video(
+                    str(in_avi),
+                    {"variant_a": str(out_mkv)},
+                    model_path=str(model_path),
+                    bpm=75.0,
+                    amplitude=0.8,
+                    max_seconds=2.0,
+                    target_height=240,
+                    feather_sigma=3.0,
+                    export_format="ffv1",
+                    seed=7,
+                    coords_out=tracked_coords,
+                )
+
+            self.assertEqual(len(tracked_coords), n_frames)
+            self.assertIsNone(tracked_coords[10])
+            self.assertEqual(tracked_coords[0].shape, (478, 2))
+
+            with (
+                patch.dict(sys.modules, {"mediapipe": fake_mp}),
+                patch("m1_rppg.create_face_landmarker", return_value=FakeLandmarkerWithDropout()),
+            ):
+                base_rois = extract_multi_roi_rgb_signals(
+                    str(out_mkv),
+                    str(model_path),
+                    max_frames=n_frames,
+                    target_height=240,
+                    auto_download=False,
+                )
+
+            # Fast path decodes FFV1 MKV with zero MediaPipe calls and populates cache
+            fast_rois = _extract_rois_from_video_with_coords(
+                str(out_mkv),
+                str(model_path),
+                cache_dir=str(cache_dir),
+                tracked_coords=tracked_coords,
+                max_seconds=2.0,
+                target_height=240,
+            )
+            self.assertFalse(fast_rois["from_cache"])
+            self.assertEqual(fast_rois["num_frames"], base_rois["num_frames"])
+            self.assertAlmostEqual(fast_rois["fps"], base_rois["fps"], places=6)
+            for roi_name in ("forehead", "left_cheek", "right_cheek"):
+                np.testing.assert_allclose(
+                    fast_rois[roi_name],
+                    base_rois[roi_name],
+                    rtol=1e-12,
+                    atol=1e-12,
+                    equal_nan=True,
+                )
+
+            # Second call hits cached .npz entry
+            cached_rois = _extract_rois_from_video_with_coords(
+                str(out_mkv),
+                str(model_path),
+                cache_dir=str(cache_dir),
+                tracked_coords=tracked_coords,
+                max_seconds=2.0,
+                target_height=240,
+            )
+            self.assertTrue(cached_rois["from_cache"])
+            for roi_name in ("forehead", "left_cheek", "right_cheek"):
+                np.testing.assert_allclose(
+                    cached_rois[roi_name],
+                    base_rois[roi_name],
+                    rtol=1e-12,
+                    atol=1e-12,
+                    equal_nan=True,
+                )
 
 
 class TestM3AttackEvaluationPipeline(unittest.TestCase):
