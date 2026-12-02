@@ -780,7 +780,11 @@ Returns:
     Initialized Face Landmarker object.
 """
 
-def create_face_landmarker(model_path, auto_download: bool = False):
+def create_face_landmarker(
+    model_path,
+    auto_download: bool = False,
+    min_detection_confidence: float = 0.5,
+):
 
     if not model_path:
         raise ValueError("Model path must be provided")
@@ -839,7 +843,10 @@ def create_face_landmarker(model_path, auto_download: bool = False):
     options = mp.tasks.vision.FaceLandmarkerOptions(
         base_options=base_options,
         running_mode=mp.tasks.vision.RunningMode.VIDEO,
-        num_faces=1
+        num_faces=1,
+        min_face_detection_confidence=min_detection_confidence,
+        min_face_presence_confidence=min_detection_confidence,
+        min_tracking_confidence=min_detection_confidence,
     )
 
     return mp.tasks.vision.FaceLandmarker.create_from_options(options)
@@ -1852,6 +1859,7 @@ def extract_multi_roi_rgb_signals(
     max_frames: int | None = None,
     target_height: int | None = 720,
     auto_download: bool = True,
+    min_detection_confidence: float = 0.35,
 ):
     """Extract independent smoothed RGB traces for forehead, left cheek, and right cheek."""
     import mediapipe as mp
@@ -1871,7 +1879,11 @@ def extract_multi_roi_rgb_signals(
     roi_traces = {name: [] for name in roi_names}
 
     try:
-        landmarker = create_face_landmarker(model_path, auto_download=auto_download)
+        landmarker = create_face_landmarker(
+            model_path,
+            auto_download=auto_download,
+            min_detection_confidence=min_detection_confidence,
+        )
         frame_index = 0
         last_timestamp_ms = -1
         previous_coordinates = None

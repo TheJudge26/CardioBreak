@@ -197,6 +197,26 @@ class TestDfdDatasetParsingAndMatching(unittest.TestCase):
                 }
                 self.assertEqual(train_ids & test_ids, set())
 
+    def test_scene_priority_prefers_talking_scenes_over_exit_scenes(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            orig_dir = root / "DFD_original sequences"
+            fake_dir = root / "DFD_manipulated_sequences" / "DFD_manipulated_sequences"
+            orig_dir.mkdir(parents=True)
+            fake_dir.mkdir(parents=True)
+
+            actors = [f"{i:02d}" for i in range(1, 11)]
+            for idx, actor in enumerate(actors):
+                other = actors[idx ^ 1]
+                for scene in ("exit_phone_room", "talking_angry_couch"):
+                    (orig_dir / f"{actor}__{scene}.mp4").write_bytes(b"real")
+                    (fake_dir / f"{actor}_{other}__{scene}__HASH.mp4").write_bytes(b"fake")
+
+            clips = discover_dfd_dataset(root)
+            selected, _ = build_matched_dfd_pairs(clips, max_pairs=5, n_splits=5, seed=42)
+            self.assertEqual(len(selected), 10)
+            self.assertTrue(all(c["scene"] == "talking_angry_couch" for c in selected))
+
 
 class TestWelchCoherenceAndPivotFeatures(unittest.TestCase):
 
@@ -259,6 +279,17 @@ class TestWelchCoherenceAndPivotFeatures(unittest.TestCase):
         self.assertEqual(x_coh.shape[1], len(COHERENCE_FEATURE_NAMES))
         self.assertEqual(x_piv.shape[1], len(PIVOT_FEATURE_NAMES))
         self.assertGreaterEqual(len(x_coh), 2)
+        self.assertEqual(len(x_coh), len(x_piv))
+
+    def test_fallback_scan_recovers_isolated_frontal_segment(self):
+        # 15s clip @ 24fps where only [3.0s .. 10.5s] (7.5s) is valid (< 8s standard window)
+        rois = _synthesize_roi_pulse_video(duration_sec=15.0, fs=24.0, is_fake=False, seed=8)
+        for name in ("forehead", "left_cheek", "right_cheek"):
+            rois[name][:72, :] = np.nan
+            rois[name][252:, :] = np.nan
+
+        x_coh, x_piv = extract_video_window_features(rois, window_sec=8.0, step_sec=4.0)
+        self.assertGreaterEqual(len(x_coh), 1)
         self.assertEqual(len(x_coh), len(x_piv))
 
 
