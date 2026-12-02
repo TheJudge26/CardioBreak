@@ -382,7 +382,7 @@ def inject_variants_into_video(
     variant_outputs: dict[str, str],
     model_path: str = "models/face_landmarker.task",
     bpm: float = 75.0,
-    amplitude: float = 1.5,
+    amplitude: float = 0.8,
     max_seconds: float | None = 15.0,
     target_height: int | None = 720,
     feather_sigma: float = 7.0,
@@ -574,7 +574,7 @@ def inject_pulse_into_video(
     variant: str = "variant_b",
     model_path: str = "models/face_landmarker.task",
     bpm: float = 75.0,
-    amplitude: float = 1.5,
+    amplitude: float = 0.8,
     max_seconds: float | None = 15.0,
     target_height: int | None = 720,
     feather_sigma: float = 7.0,
@@ -742,6 +742,7 @@ def _summarize_m3_results(
     clean_vpreds: list[dict],
     clean_auc: float,
     num_targeted: int,
+    amplitude: float,
     require_nonempty: bool = False,
 ) -> dict:
     """Assemble M3 per-variant attack summary metrics and optionally save JSON."""
@@ -782,6 +783,7 @@ def _summarize_m3_results(
     return {
         "clean_video_roc_auc": clean_auc,
         "num_tp_fakes_targeted": num_targeted,
+        "amplitude": float(amplitude),
         "variants": variant_summaries,
     }
 
@@ -813,7 +815,7 @@ def run_m3(
     window_sec: float = 10.0,
     step_sec: float = 5.0,
     bpm: float = 72.0,
-    amplitude: float = 1.5,
+    amplitude: float = 0.8,
     n_splits: int = 5,
     target_height: int | None = 720,
     keep_sample_videos: int = 3,
@@ -865,7 +867,10 @@ def run_m3(
     if resume and res_file is not None and res_file.is_file():
         try:
             saved = json.loads(res_file.read_text(encoding="utf-8"))
-            if abs(float(saved.get("clean_video_roc_auc", -1.0)) - clean_auc) < 1e-6:
+            if (
+                abs(float(saved.get("clean_video_roc_auc", -1.0)) - clean_auc) < 1e-6
+                and abs(float(saved.get("amplitude", -1.0)) - float(amplitude)) < 1e-6
+            ):
                 for v in variants:
                     v_data = saved.get("variants", {}).get(v, {})
                     for clip_rec in v_data.get("clips", []):
@@ -977,6 +982,7 @@ def run_m3(
                     clean_vpreds,
                     clean_auc,
                     len(tp_targets),
+                    amplitude=amplitude,
                     require_nonempty=False,
                 )
                 _atomic_write_json(res_file, partial)
@@ -989,6 +995,7 @@ def run_m3(
         clean_vpreds,
         clean_auc,
         len(tp_targets),
+        amplitude=amplitude,
         require_nonempty=True,
     )
     for v, vs in summary["variants"].items():
