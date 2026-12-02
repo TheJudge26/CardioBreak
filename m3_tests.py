@@ -248,7 +248,10 @@ class TestM3AttackEvaluationPipeline(unittest.TestCase):
                     seed=actor_num * 10 + int(is_fake),
                 )
 
+            inject_calls = []
+
             def fake_inject_variants(video_path, variant_outputs, **kwargs):
+                inject_calls.append(video_path)
                 out = {}
                 for v, p_str in variant_outputs.items():
                     p = Path(p_str)
@@ -263,6 +266,22 @@ class TestM3AttackEvaluationPipeline(unittest.TestCase):
                 patch("m3_attack.inject_variants_into_video", side_effect=fake_inject_variants),
                 redirect_stdout(io.StringIO()),
             ):
+                run_m3(
+                    dataset_root=str(dfd_dir),
+                    model_path=str(root / "dummy.task"),
+                    m2_cache_dir=str(root / "m2_cache"),
+                    m3_output_dir=str(root / "injected"),
+                    m3_cache_dir=str(root / "m3_cache"),
+                    results_path=str(results_file),
+                    variants=("variant_a", "variant_b", "variant_c"),
+                    max_clips=2,
+                    m2_max_pairs=12,
+                    n_splits=5,
+                    keep_sample_videos=1,
+                    purge_after_eval=True,
+                    resume=True,
+                    seed=42,
+                )
                 summary = run_m3(
                     dataset_root=str(dfd_dir),
                     model_path=str(root / "dummy.task"),
@@ -276,9 +295,12 @@ class TestM3AttackEvaluationPipeline(unittest.TestCase):
                     n_splits=5,
                     keep_sample_videos=1,
                     purge_after_eval=True,
+                    resume=True,
                     seed=42,
                 )
 
+            self.assertEqual(len(inject_calls), 4)
+            self.assertEqual(len(list((root / "injected" / "variant_a").glob("*.mkv"))), 1)
             self.assertGreaterEqual(summary["clean_video_roc_auc"], 0.85)
             for v in ("variant_a", "variant_b", "variant_c"):
                 vs = summary["variants"][v]
