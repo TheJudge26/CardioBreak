@@ -18,9 +18,11 @@ import hashlib
 import io
 import json
 import math
+import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 import cv2
@@ -51,6 +53,7 @@ from m2_detector import (
     extract_video_window_features,
     get_multi_roi_cache_path,
     get_multi_roi_video_signals,
+    load_multi_roi_cache,
     parse_video_identity_metadata,
     train_and_evaluate_detector,
 )
@@ -1143,13 +1146,97 @@ def load_ubfc_dataset2_ground_truth(gt_path: str | Path) -> tuple[np.ndarray, np
     return ts_sec, hr_bpm
 
 
+def _index_m1_rgb_cache(m1_cache_dir: str | Path | None) -> dict[int, Path]:
+    """Index existing M1 cache/rgb_signals/*.npz entries by source video byte size."""
+    index: dict[int, Path] = {}
+    if m1_cache_dir is None:
+        return index
+    root = Path(m1_cache_dir)
+    if not root.is_dir():
+        return index
+    for npz_path in sorted(root.glob("*.npz")):
+        try:
+            with np.load(npz_path, allow_pickle=False) as cached:
+                if (
+                    "video_size" in cached
+                    and "smoothed_rgb_signals" in cached
+                    and "fps" in cached
+                ):
+                    index[int(cached["video_size"].item())] = npz_path
+        except Exception:
+            continue
+    return index
+
+
+def _extract_ubfc_rois_safe(
+    vid_path: Path,
+    model_path: str,
+    cache_dir: str,
+    isolate_subprocess: bool,
+) -> dict:
+    """Load UBFC multi-ROI cache or extract safely in an isolated child process."""
+    vid_size = vid_path.stat().st_size
+    cache_path = get_multi_roi_cache_path(
+        vid_path,
+        model_path,
+        cache_dir=cache_dir,
+        target_height=None,
+        max_seconds=None,
+    )
+    cached = load_multi_roi_cache(cache_path, vid_size)
+    if cached is not None:
+        return cached
+
+    if not isolate_subprocess:
+        return get_multi_roi_video_signals(
+            str(vid_path),
+            model_path=model_path,
+            cache_dir=cache_dir,
+            max_seconds=None,
+            target_height=None,
+        )
+
+    payload = json.dumps({
+        "video_path": str(vid_path),
+        "model_path": str(model_path),
+        "cache_dir": str(cache_dir),
+    })
+    worker = (
+        "import json, sys; from m2_detector import get_multi_roi_video_signals; "
+        "cfg = json.loads(sys.argv[1]); "
+        "get_multi_roi_video_signals(cfg['video_path'], cfg['model_path'], "
+        "cache_dir=cfg['cache_dir'], max_seconds=None, target_height=None)"
+    )
+    env = {**os.environ, "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
+    proc = subprocess.run(
+        [sys.executable, "-c", worker, payload],
+        cwd=str(Path(__file__).resolve().parent),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        err_tail = (proc.stderr or proc.stdout or "").strip()[-240:]
+        raise RuntimeError(
+            f"Isolated UBFC extractor exited with code {proc.returncode}: {err_tail}"
+        )
+
+    extracted = load_multi_roi_cache(cache_path, vid_size)
+    if extracted is None:
+        raise RuntimeError(f"Isolated UBFC extractor did not write cache {cache_path}")
+    return extracted
+
+
 def evaluate_ubfc_dataset(
     ubfc_root: str | Path,
     model_path: str = "models/face_landmarker.task",
     cache_dir: str = "cache/m4_ubfc_signals",
+    m1_cache_dir: str | None = None,
     results_path: str | None = "cache/m4_ubfc_results.json",
     window_durations: tuple[float, ...] = (10.0, 15.0, 30.0),
     step_sec: float = 5.0,
+    isolate_subprocess: bool = True,
     n_boot: int = 1000,
     seed: int = 42,
 ) -> dict:
@@ -1175,7 +1262,12 @@ def evaluate_ubfc_dataset(
     if not recordings:
         raise RuntimeError(f"No valid UBFC subject folders found under {root}")
 
-    print(f"Running UBFC evaluation across {len(recordings)} subjects in {root}...")
+    m1_index = _index_m1_rgb_cache(m1_cache_dir)
+    print(
+        f"Running UBFC evaluation across {len(recordings)} subjects in {root} "
+        f"(indexed {len(m1_index)} M1 cached traces)...",
+        flush=True,
+    )
     by_window = {float(w): {} for w in window_durations}
     skipped = []
 
@@ -1186,21 +1278,29 @@ def evaluate_ubfc_dataset(
             else:
                 gt_ts, ref_hr = load_ubfc_dataset2_ground_truth(gt_path)
 
-            rois = get_multi_roi_video_signals(
-                str(vid_path),
-                model_path=model_path,
-                cache_dir=cache_dir,
-                max_seconds=None,
-                target_height=None,
-            )
-            fps = float(rois["fps"])
-            # Use weighted facial skin mean across forehead and cheeks for clean UBFC traces.
-            stacked = np.stack([rois["forehead"], rois["left_cheek"], rois["right_cheek"]], axis=0)
-            valid = np.all(np.isfinite(stacked), axis=2)
-            combined_rgb = np.full((rois["num_frames"], 3), np.nan, dtype=np.float64)
-            any_valid = np.any(valid, axis=0)
-            for t_i in np.flatnonzero(any_valid):
-                combined_rgb[t_i] = np.mean(stacked[valid[:, t_i], t_i], axis=0)
+            vid_size = vid_path.stat().st_size
+            m1_npz = m1_index.get(vid_size)
+            if m1_npz is not None:
+                with np.load(m1_npz, allow_pickle=False) as m1_cached:
+                    combined_rgb = m1_cached["smoothed_rgb_signals"].copy()
+                    fps = float(m1_cached["fps"].item())
+                src_tag = "m1_cache"
+            else:
+                rois = _extract_ubfc_rois_safe(
+                    vid_path,
+                    model_path=model_path,
+                    cache_dir=cache_dir,
+                    isolate_subprocess=isolate_subprocess,
+                )
+                fps = float(rois["fps"])
+                # Use weighted facial skin mean across forehead and cheeks for clean UBFC traces.
+                stacked = np.stack([rois["forehead"], rois["left_cheek"], rois["right_cheek"]], axis=0)
+                valid = np.all(np.isfinite(stacked), axis=2)
+                combined_rgb = np.full((rois["num_frames"], 3), np.nan, dtype=np.float64)
+                any_valid = np.any(valid, axis=0)
+                for t_i in np.flatnonzero(any_valid):
+                    combined_rgb[t_i] = np.mean(stacked[valid[:, t_i], t_i], axis=0)
+                src_tag = "m4_cache" if rois.get("from_cache") else "extracted"
 
             processed = interpolate_missing_rgb(combined_rgb, max_gap=5)
             video_ts = np.arange(len(processed), dtype=np.float64) / fps
@@ -1226,10 +1326,10 @@ def evaluate_ubfc_dataset(
                     )
                 by_window[float(win_sec)][sub_id] = m
 
-            if idx % 10 == 0 or idx == len(recordings):
-                print(f"  UBFC [{idx}/{len(recordings)}] evaluated {sub_id}", flush=True)
+            print(f"  UBFC [{idx}/{len(recordings)}] ({src_tag}) evaluated {sub_id}", flush=True)
         except Exception as exc:
             skipped.append({"subject_id": sub_id, "reason": str(exc)})
+            print(f"  UBFC [{idx}/{len(recordings)}] skipped {sub_id}: {exc}", flush=True)
 
     summary_windows = {}
     for win_sec in window_durations:
@@ -1554,6 +1654,7 @@ def run_m4(
     dataset_root: str = "data/faceforensics_c23",
     ubfc_root: str | None = None,
     model_path: str = "models/face_landmarker.task",
+    m1_cache_dir: str | None = "cache/rgb_signals",
     m2_cache_dir: str = "cache/m2_roi_signals",
     m2_results_path: str = "cache/m2_results.json",
     m3_results_path: str = "cache/m3_results.json",
@@ -1671,6 +1772,7 @@ def run_m4(
                 ubfc_root=ubfc_root,
                 model_path=model_path,
                 cache_dir=str(m4_root / "ubfc_signals"),
+                m1_cache_dir=m1_cache_dir,
                 results_path=str(ubfc_path),
                 window_durations=(10.0, 15.0, 30.0),
                 n_boot=n_boot,

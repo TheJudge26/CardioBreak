@@ -23,6 +23,7 @@ from m4_eval import (
     compute_corneal_iou_ncc,
     compute_eye_aspect_ratio,
     compute_saved_milestone_bootstraps,
+    evaluate_ubfc_dataset,
     extract_eye_crop,
     generate_m4_plots,
     load_ubfc_dataset2_ground_truth,
@@ -440,6 +441,64 @@ class TestBitrateWindowAndPlots(unittest.TestCase):
             self.assertEqual(sweep["bitrates"]["2000"]["num_videos"], 4)
             self.assertEqual(sweep["bitrates"]["300"]["num_videos"], 4)
             self.assertTrue(res_json.is_file())
+
+    def test_evaluate_ubfc_reuses_m1_cache(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            ubfc_dir = root / "ubfc_rppg"
+            m1_cache = root / "rgb_signals"
+            m1_cache.mkdir(parents=True)
+
+            fs = 30.0
+            n_frames = 1200  # 40s so 10s, 15s, and 30s windows all execute
+            t = np.arange(n_frames, dtype=np.float64) / fs
+
+            for idx, (sub_name, bpm, vid_bytes) in enumerate([("5-gt", 72.0, b"vid_5gt_payload"), ("6-gt", 84.0, b"vid_6gt_payload_xx")]):
+                sub_dir = ubfc_dir / sub_name
+                sub_dir.mkdir(parents=True)
+                (sub_dir / "vid.avi").write_bytes(vid_bytes)
+                # 4-col gtdump.xmp: timestamp_ms, hr_bpm, spo2, ppg
+                gt_rows = np.column_stack([
+                    t * 1000.0,
+                    np.full(n_frames, bpm, dtype=np.float64),
+                    np.full(n_frames, 98.0, dtype=np.float64),
+                    np.sin(2.0 * np.pi * (bpm / 60.0) * t),
+                ])
+                np.savetxt(sub_dir / "gtdump.xmp", gt_rows, delimiter=",")
+
+                pulse = np.sin(2.0 * np.pi * (bpm / 60.0) * t)
+                smoothed_rgb = np.column_stack([
+                    150.0 + 0.3 * pulse,
+                    130.0 + 1.2 * pulse,
+                    110.0 + 0.2 * pulse,
+                ])
+                np.savez(
+                    m1_cache / f"cached_{idx}.npz",
+                    video_size=len(vid_bytes),
+                    smoothed_rgb_signals=smoothed_rgb,
+                    fps=fs,
+                )
+
+            out_json = root / "m4_ubfc.json"
+            with redirect_stdout(io.StringIO()):
+                res = evaluate_ubfc_dataset(
+                    ubfc_root=str(ubfc_dir),
+                    model_path=str(root / "dummy.task"),
+                    cache_dir=str(root / "m4_ubfc_cache"),
+                    m1_cache_dir=str(m1_cache),
+                    results_path=str(out_json),
+                    window_durations=(10.0, 15.0, 30.0),
+                    n_boot=100,
+                    seed=42,
+                )
+
+            self.assertEqual(res["skipped"], [])
+            for w_key in ("10s", "15s", "30s"):
+                w_data = res["windows"][w_key]
+                self.assertEqual(w_data["num_subjects"], 2)
+                self.assertLess(w_data["methods"]["POS"]["point_estimate"], 2.0)
+                self.assertLess(w_data["methods"]["CHROM"]["point_estimate"], 2.0)
+            self.assertTrue(out_json.is_file())
 
 
 class TestRealtimeDemoTracker(unittest.TestCase):
