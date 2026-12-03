@@ -37,6 +37,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 
 from rppg_core import (
+    ensure_face_landmarker_model,
     extract_chrom,
     extract_multi_roi_rgb_signals,
 )
@@ -633,10 +634,11 @@ def get_multi_roi_video_signals(
 ) -> dict:
     """Load cached multi-ROI RGB signals or extract and atomically cache them."""
     v_path = Path(video_path)
+    resolved_model = ensure_face_landmarker_model(model_path, auto_download=True)
     video_size = v_path.stat().st_size
     cache_path = get_multi_roi_cache_path(
         v_path,
-        model_path,
+        resolved_model,
         cache_dir=cache_dir,
         target_height=target_height,
         max_seconds=max_seconds,

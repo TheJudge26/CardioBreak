@@ -19,9 +19,15 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from webcam_demo import RealtimeRPPGTracker, annotate_demo_frame, run_webcam_demo
+from webcam_demo import (
+    RealtimeRPPGTracker,
+    annotate_demo_frame,
+    resolve_video_playlist,
+    run_webcam_demo,
+)
 from tests.test_deepfake_detector import build_mock_face_landmarks
 from forensics_benchmark import (
+    _load_cached_stage_json,
     bootstrap_ci,
     bootstrap_subject_metric,
     compute_corneal_iou_ncc,
@@ -139,6 +145,17 @@ class TestBootstrappingAndValidation(unittest.TestCase):
             self.assertAlmostEqual(boot["m2"]["video_roc_auc_ci"]["point_estimate"], 1.0)
             self.assertAlmostEqual(boot["m3"]["variant_b"]["bypass_rate_ci"]["point_estimate"], 0.6)
             self.assertGreater(boot["m3"]["variant_b"]["auc_drop_ci"]["point_estimate"], 0.0)
+
+    def test_load_cached_stage_json_supports_legacy_fallback(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            primary = root / "corneal_results.json"
+            legacy = root / "m4_corneal_results.json"
+            legacy.write_text(json.dumps({"iou_roc_auc": 0.51}), encoding="utf-8")
+
+            with redirect_stdout(io.StringIO()):
+                loaded = _load_cached_stage_json(primary, "Corneal Study", fallback_path=legacy)
+            self.assertEqual(loaded, {"iou_roc_auc": 0.51})
 
 
 class TestCornealSpecularReflection(unittest.TestCase):
@@ -621,6 +638,145 @@ class TestRealtimeDemoTracker(unittest.TestCase):
 
             self.assertLess(len(shown_frames), 15)
             self.assertEqual(len(shown_frames), 2)
+
+    def test_resolve_video_playlist_folder_and_siblings(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            sub = root / "nested"
+            sub.mkdir()
+            v1 = root / "a_first.avi"
+            v2 = root / "b_second.mp4"
+            v3 = sub / "c_third.mkv"
+            txt = root / "ignore.txt"
+            for p in (v1, v2, v3, txt):
+                p.write_bytes(b"stub")
+
+            # Folder resolves recursively, ignoring non-video files
+            folder_list, start_idx = resolve_video_playlist(str(root))
+            self.assertEqual(start_idx, 0)
+            self.assertEqual([p.name for p in folder_list], ["a_first.avi", "b_second.mp4", "c_third.mkv"])
+
+            # Single file resolves siblings in same folder starting at that file
+            sib_list, sib_idx = resolve_video_playlist(str(v2))
+            self.assertEqual([p.name for p in sib_list], ["a_first.avi", "b_second.mp4"])
+            self.assertEqual(sib_idx, 1)
+
+            with self.assertRaises(FileNotFoundError):
+                resolve_video_playlist(str(root / "missing.mp4"))
+
+            empty_dir = root / "empty"
+            empty_dir.mkdir()
+            with self.assertRaises(RuntimeError):
+                resolve_video_playlist(str(empty_dir))
+
+    def test_run_webcam_demo_buttons_switch_clips_method_and_open(self):
+        landmarks_frame = _landmarks_with_eyes_and_irises()
+
+        class StaticLandmarker:
+            def detect_for_video(self, mp_image, timestamp_ms):
+                return SimpleNamespace(face_landmarks=[landmarks_frame])
+
+            def close(self):
+                pass
+
+        fake_mp = SimpleNamespace(
+            Image=lambda image_format, data: data,
+            ImageFormat=SimpleNamespace(SRGB=1),
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            clip_dir = root / "clips"
+            other_dir = root / "other"
+            clip_dir.mkdir()
+            other_dir.mkdir()
+            vid_a = clip_dir / "clip_a.avi"
+            vid_b = clip_dir / "clip_b.avi"
+            vid_c = other_dir / "clip_c.avi"
+            model_path = root / "dummy.task"
+            model_path.write_bytes(b"model")
+
+            for vid_p, shade in ((vid_a, 110), (vid_b, 140), (vid_c, 170)):
+                writer = cv2.VideoWriter(str(vid_p), cv2.VideoWriter_fourcc(*"MJPG"), 30.0, (760, 360))
+                self.assertTrue(writer.isOpened())
+                try:
+                    bgr = np.full((360, 760, 3), (shade, 140, 175), dtype=np.uint8)
+                    for _ in range(10):
+                        writer.write(bgr)
+                finally:
+                    writer.release()
+
+            # Verify control rects fit within frame bounds without modifying small-frame behavior
+            rects = {}
+            annotate_demo_frame(
+                np.zeros((360, 760, 3), dtype=np.uint8),
+                None,
+                {"status": "buffering", "bpm": None, "fps": 30.0, "buffer_sec": 1.0, "snr_db": None, "pulse_tail": None},
+                show_controls=True,
+                has_prev_next=True,
+                button_rects=rects,
+            )
+            self.assertEqual(set(rects), {"prev", "next", "method", "open"})
+            for x1, y1, x2, y2 in rects.values():
+                self.assertGreater(x1, 410)
+                self.assertLess(x2, 760)
+                self.assertLess(y1, y2)
+
+            mouse_cbs = []
+            step_counter = [0]
+
+            def fake_set_mouse(win, cb, param=None):
+                mouse_cbs.append(cb)
+
+            def fake_wait_key(delay):
+                idx = step_counter[0]
+                step_counter[0] += 1
+                cb = mouse_cbs[-1]
+                if idx == 0:
+                    x1, y1, x2, y2 = rects["next"]
+                    cb(cv2.EVENT_LBUTTONDOWN, (x1 + x2) // 2, (y1 + y2) // 2, 0, None)
+                    return -1
+                if idx == 1:
+                    x1, y1, x2, y2 = rects["method"]
+                    cb(cv2.EVENT_LBUTTONDOWN, (x1 + x2) // 2, (y1 + y2) // 2, 0, None)
+                    return -1
+                if idx == 2:
+                    x1, y1, x2, y2 = rects["prev"]
+                    cb(cv2.EVENT_LBUTTONDOWN, (x1 + x2) // 2, (y1 + y2) // 2, 0, None)
+                    return -1
+                if idx == 3:
+                    x1, y1, x2, y2 = rects["open"]
+                    cb(cv2.EVENT_LBUTTONDOWN, (x1 + x2) // 2, (y1 + y2) // 2, 0, None)
+                    return -1
+                return ord("q")
+
+            with (
+                patch.dict(sys.modules, {"mediapipe": fake_mp}),
+                patch("webcam_demo.create_face_landmarker", return_value=StaticLandmarker()),
+                patch("webcam_demo._pick_video_file_dialog", return_value=str(vid_c)),
+                patch("webcam_demo.annotate_demo_frame", wraps=annotate_demo_frame) as spy_annotate,
+                patch("cv2.imshow"),
+                patch("cv2.setMouseCallback", side_effect=fake_set_mouse),
+                patch("cv2.waitKey", side_effect=fake_wait_key),
+                patch("cv2.destroyAllWindows"),
+                redirect_stdout(io.StringIO()),
+            ):
+                run_webcam_demo(video_path=str(clip_dir), model_path=str(model_path), method="pos")
+
+            observed = [
+                (c.kwargs["clip_label"], c.kwargs["method"])
+                for c in spy_annotate.call_args_list
+            ]
+            self.assertEqual(
+                observed,
+                [
+                    ("[1/2] clip_a.avi", "pos"),
+                    ("[2/2] clip_b.avi", "pos"),
+                    ("[2/2] clip_b.avi", "chrom"),
+                    ("[1/2] clip_a.avi", "chrom"),
+                    ("[1/1] clip_c.avi", "chrom"),
+                ],
+            )
 
 
 if __name__ == "__main__":

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
+import io
 from pathlib import Path
 import sys
 import tempfile
@@ -18,6 +20,7 @@ if str(ROOT) not in sys.path:
 from rppg_core import (
     calculate_timestamp,
     create_face_landmarker,
+    ensure_face_landmarker_model,
     estimate_bpm_fft,
     evaluate_hr_methods,
     evaluate_ubfc_clip,
@@ -243,6 +246,23 @@ class TestVideoSetupValidation(unittest.TestCase):
     def test_empty_model_path_is_rejected(self):
         with self.assertRaises(ValueError):
             create_face_landmarker("")
+
+    def test_auto_download_writes_model_atomically(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "models" / "face_landmarker.task"
+
+            def fake_urlretrieve(url, filename):
+                Path(filename).write_bytes(b"mock-task-bytes")
+
+            with (
+                patch("urllib.request.urlretrieve", side_effect=fake_urlretrieve),
+                redirect_stdout(io.StringIO()),
+            ):
+                resolved = ensure_face_landmarker_model(target, auto_download=True)
+
+            self.assertEqual(resolved, target)
+            self.assertTrue(target.is_file())
+            self.assertEqual(target.read_bytes(), b"mock-task-bytes")
 
 
 class TestInterpolation(unittest.TestCase):
@@ -538,5 +558,4 @@ def run_all_failsafe_tests():
 
 
 if __name__ == "__main__":
-    from pathlib import Path
     run_all_failsafe_tests()

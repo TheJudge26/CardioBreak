@@ -1,20 +1,23 @@
 # UBFC-rPPG Dataset Directory
 
-Place the UBFC-rPPG dataset subjects in this folder according to the structure:
-```
-data/ubfc_rppg/
-  ├── subject1/
-  │   ├── vid.avi
-  │   └── ground_truth.txt
-  ├── subject2/
-  │   ├── vid.avi
-  │   └── ground_truth.txt
-  └── ...
+Place local UBFC-rPPG recordings here, or stream `G:/My Drive/CardioBreak_Data/ubfc_rppg` (see top-level [README.md](../../README.md)).
+
+### Supported Layouts
+
+**DATASET_1 (e.g. `5-gt`, `6-gt`, `after-exercise`):**
+```text
+ubfc_rppg/
+└── 6-gt/
+    ├── vid.avi
+    └── gtdump.xmp   (or gtdump.txt)
 ```
 
-The `ground_truth.txt` contains synchronized pulse oximeter readings:
-- Line 1: Trace / Photoplethysmogram signal
-- Line 2: Ground-truth Heart Rate (BPM)
-- Line 3: Timestamp (seconds)
+**DATASET_2 (e.g. `subject1`, `subject2`):**
+```text
+ubfc_rppg/
+└── subject1/
+    ├── vid.avi
+    └── ground_truth.txt
+```
 
-See `rppg_core.py` (`evaluate_ubfc_clip`) and `forensics_benchmark.py` (`evaluate_ubfc_dataset`) to run the validation pipeline.
+Run `make ubfc` (uses `forensics_benchmark.evaluate_ubfc_dataset`) or `rppg_core.evaluate_ubfc_clip`.

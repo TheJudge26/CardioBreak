@@ -30,7 +30,7 @@ Biological deepfake detectors such as FakeCatcher rely on cross-region photoplet
 
 ---
 
-## 3. Milestone 1: rPPG Core & UBFC-rPPG Validation
+## 3. Milestone 1: rPPG Core & UBFC-rPPG Validation ([rppg_core.py](rppg_core.py))
 
 RGB traces are extracted from forehead, left cheek, and right cheek skin ROIs after landmark EMA smoothing and short-gap interpolation (`max_gap=5`), followed by linear detrending, 4th-order zero-phase Butterworth bandpass filtering (`0.7–3.0 Hz` / `42–180 BPM`), and FFT spectral peak BPM estimation.
 
@@ -49,7 +49,7 @@ RGB traces are extracted from forehead, left cheek, and right cheek skin ROIs af
 
 ---
 
-## 4. Milestone 2: Matched-Source Baseline Deepfake Detector
+## 4. Milestone 2: Matched-Source Baseline Deepfake Detector ([deepfake_detector.py](deepfake_detector.py))
 
 ### Anti-Leakage Experimental Controls
 - **No cross-dataset confounding:** UBFC-rPPG is used solely for heart-rate MAE validation (`M1`), never as the "real" class in `M2`. Real and fake videos come exclusively from the compressed DeepFakeDetection (`dfd_dataset`) corpus matched by `(target_id, scene)`.
@@ -67,7 +67,7 @@ When pure `0.7–14.0 Hz` Welch coherence alone scored `0.5516`, executing the *
 
 ---
 
-## 5. Milestone 3: Adversarial Sub-LSB Pulse Injection
+## 5. Milestone 3: Adversarial Sub-LSB Pulse Injection ([pulse_attacker.py](pulse_attacker.py))
 
 ### Signal-Integrity Controls
 - **Lossless RGB24 export:** Injected clips are written via `FFV1 (rgb24)` inside Matroska (`.mkv`) containers—never re-encoded with lossy H.264/`yuv420p`—so observed bypass reflects true physiological spoofing rather than recompression artifacts.
@@ -90,7 +90,7 @@ An amplitude sweep across `{0.25, 0.40, 0.60, 0.80, 1.00, 1.50}` revealed a clea
 
 ---
 
-## 6. Milestone 4: Corneal Feasibility Study & Stress Sweeps
+## 6. Milestone 4: Corneal Feasibility Study & Stress Sweeps ([forensics_benchmark.py](forensics_benchmark.py))
 
 ### 6.1 Time-Boxed Corneal Specular Reflection Feasibility (`n = 20` matched DFD clips)
 Using 6-point Eye Aspect Ratio (`EAR >= 0.20`) blink filtering, iris-centered crops, horizontal right-eye reflection, and adaptive specular highlight segmentation:
@@ -115,16 +115,17 @@ Double H.264 recompression with `4:2:0` chroma subsampling shifts chrominance/re
 - **UBFC-rPPG (`n = 8`, stationary heart-rate estimation):** Extending `10s → 30s` improves spectral bin resolution (`6.0 → 2.0 BPM`) and lowers MAE (`POS: 2.97 → 2.51`, `CHROM: 3.36 → 2.42`, `Green: 6.53 → 3.96 BPM`) at the cost of `3x` higher startup latency.
 - **DFD Deepfake Detection (`n = 25` usable clips):** Increasing window length from **`10s`** (`ROC-AUC = 0.6026`, `Acc = 0.5600`) to **`30s`** (`ROC-AUC = 0.4615`, `Acc = 0.5200`) degrades detection because `30s` reduces per-clip window counts (fewer majority-vote samples) and integrates speech/head-pose changes across long windows.
 
-### 6.4 Live Real-Time Webcam Demo ([webcam_demo.py](webcam_demo.py))
-`RealtimeRPPGTracker` buffers sliding `10s` forehead/cheek RGB traces, uniformly resamples timestamps to `30.0 Hz` to compensate for webcam frame-rate jitter, updates `POS`/`CHROM` + spectral SNR every `0.5s`, and overlays facial contours plus a scrolling pulse sparkline (`python webcam_demo.py` or `python webcam_demo.py --video <clip>`).
+### 6.4 Live Real-Time Webcam & Playlist Demo ([webcam_demo.py](webcam_demo.py))
+`RealtimeRPPGTracker` buffers sliding `10s` forehead/cheek RGB traces, uniformly resamples timestamps to `30.0 Hz` to compensate for webcam frame-rate jitter, updates `POS`/`CHROM` + spectral SNR every `0.5s`, and overlays facial contours plus a scrolling pulse sparkline. Supports live webcam capture (`make webcam`), file/folder playlists (`make demo`, `make compare`), clickable `< Prev` / `Next >` / `Mode` / `Open` buttons, and clean `q` / `ESC` / `[X]` exit handling.
 
 ---
 
-## 7. Limitations & Artifacts
+## 7. Limitations, Verification & Artifacts
 
 - **Finite connected-component sample size (`n = 5` components across `122` clips):** Because DFD clips form dense actor-swap graphs grouped into `5` identity-disjoint folds, `1,000`-iteration component-level bootstrap `95%` confidence intervals are wide (e.g. M3 AUC-drop CIs span zero despite consistent point drops across all three variants).
 - **Sub-sweep sample caps:** M4 bitrate (`n = 24`) and DFD window (`n = 25`) sweeps were sized to remain CPU/Colab-feasible.
-- **Generated Visualizations (`CardioBreak_Data/figures/`):**
+- **Automated Verification (`tests/`):** `79` offline unit and integration tests validate signal processing, connected-component splits, TPDF dithering, lossless FFV1 roundtrips, corneal metrics, bootstrapping, figure generation, and the interactive viewer (`make test`).
+- **Generated Visualizations ([CardioBreak_Data/figures/](https://drive.google.com/drive/folders/1FOFKjwQAWsqsZ958UAOtzy1g_iSNugil), open locally via `make figures`):**
   - `fig1_m1_hr_ci.png` — UBFC-rPPG MAE with 95% subject CI vs. `5.0 BPM` gate
   - `fig2_m2_ablation.png` — M2 feature ablation progression (`0.5516 → 0.6247 → 0.6685`)
   - `fig3_m3_attack_collapse.png` — M3 ROC-AUC collapse across Variants A/B/C (`95%` CI)
