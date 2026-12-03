@@ -1,4 +1,4 @@
-"""Milestone 4: Corneal Specular Study, Stress Sweeps, Bootstrapping & Plotting.
+"""Forensics Stress-Testing, Corneal Specular Study, Bootstrapping & Plotting.
 
 Implements:
 - Eye Aspect Ratio (EAR) blink filtering
@@ -6,7 +6,7 @@ Implements:
 - ~20-clip matched DFD corneal feasibility experiment (positive/negative finding reporting)
 - H.264 compression bitrate sweep (4000 -> 250 kbps) using single-pass cached landmarks
 - Window duration sweep (10s vs 30s) quantifying latency, FFT bin resolution, and stability
-- 1,000-iteration subject/component bootstrapping for 95% confidence intervals (M1/M2/M3/M4)
+- 1,000-iteration subject/component bootstrapping for 95% confidence intervals
 - Automated publication-ready matplotlib PNG figure exports
 """
 
@@ -33,7 +33,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from sklearn.metrics import accuracy_score, roc_auc_score
 
-from m1_rppg import (
+from rppg_core import (
     calculate_timestamp,
     create_face_landmarker,
     evaluate_hr_methods,
@@ -44,7 +44,7 @@ from m1_rppg import (
     load_ubfc_ground_truth,
     smooth_landmark_coordinates,
 )
-from m2_detector import (
+from deepfake_detector import (
     COHERENCE_FEATURE_NAMES,
     _extract_pair_fields,
     _find_connected_components,
@@ -57,12 +57,12 @@ from m2_detector import (
     parse_video_identity_metadata,
     train_and_evaluate_detector,
 )
-from m3_attack import (
+from pulse_attacker import (
     LEFT_EYE_CONTOUR,
     RIGHT_EYE_CONTOUR,
     _atomic_write_json,
     _extract_rois_from_video_with_coords,
-    _fit_frozen_m2_fold_models,
+    _fit_frozen_detector_folds,
     _score_attacked_video_oof,
 )
 
@@ -75,7 +75,7 @@ RIGHT_EYE_EAR_INDICES = (33, 160, 158, 133, 153, 144)
 RIGHT_IRIS_INDICES = (468, 469, 470, 471, 472)
 LEFT_IRIS_INDICES = (473, 474, 475, 476, 477)
 
-M4_LANDMARK_CACHE_VERSION = 1
+LANDMARK_CACHE_VERSION = 1
 
 
 # ============================================================
@@ -454,7 +454,7 @@ def _extract_clip_corneal_metrics(
 def run_corneal_study(
     dataset_root: str = "data/faceforensics_c23",
     model_path: str = "models/face_landmarker.task",
-    results_path: str | None = "cache/m4_corneal_results.json",
+    results_path: str | None = "cache/corneal_results.json",
     max_pairs: int = 10,
     max_frames_per_clip: int = 60,
     ear_threshold: float = 0.20,
@@ -464,7 +464,7 @@ def run_corneal_study(
     seed: int = 42,
 ) -> dict:
     """Run strictly time-boxed ~20-clip corneal specular feasibility experiment on compressed video."""
-    print("Running Milestone 4A: Time-boxed corneal specular reflection study...")
+    print("Running corneal specular reflection study...")
     clips = discover_dfd_dataset(dataset_root)
     selected_videos, _ = build_matched_dfd_pairs(
         clips, max_pairs=max_pairs, n_splits=5, seed=seed
@@ -624,7 +624,7 @@ def reencode_h264_bitrate(
 def track_video_landmarks(
     video_path: str | Path,
     model_path: str | Path,
-    cache_dir: str | Path = "cache/m4_landmarks",
+    cache_dir: str | Path = "cache/landmarks",
     max_seconds: float | None = 20.0,
     target_height: int | None = 720,
 ) -> tuple[list[np.ndarray | None], float]:
@@ -635,7 +635,7 @@ def track_video_landmarks(
     m_size = m_path.stat().st_size
     key = (
         f"{v_path.name}|{v_size}|{m_size}|"
-        f"{target_height}|sec={max_seconds}|v{M4_LANDMARK_CACHE_VERSION}"
+        f"{target_height}|sec={max_seconds}|v{LANDMARK_CACHE_VERSION}"
     )
     digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
     cache_path = Path(cache_dir) / f"{v_path.stem}_{digest}.npz"
@@ -644,7 +644,7 @@ def track_video_landmarks(
         try:
             with np.load(cache_path, allow_pickle=False) as cached:
                 if (
-                    int(cached["cache_version"].item()) == M4_LANDMARK_CACHE_VERSION
+                    int(cached["cache_version"].item()) == LANDMARK_CACHE_VERSION
                     and int(cached["video_size"].item()) == v_size
                 ):
                     c_arr = cached["coords"]
@@ -730,7 +730,7 @@ def track_video_landmarks(
     try:
         np.savez(
             tmp_path,
-            cache_version=M4_LANDMARK_CACHE_VERSION,
+            cache_version=LANDMARK_CACHE_VERSION,
             video_size=v_size,
             coords=c_arr,
             valid=v_arr,
@@ -750,9 +750,9 @@ def run_bitrate_sweep(
     model_path: str = "models/face_landmarker.task",
     fold_models: list | None = None,
     video_to_fold: dict[str, int] | None = None,
-    landmark_cache_dir: str = "cache/m4_landmarks",
+    landmark_cache_dir: str = "cache/landmarks",
     roi_cache_dir: str | None = None,
-    results_path: str | None = "cache/m4_bitrate_results.json",
+    results_path: str | None = "cache/bitrate_results.json",
     max_seconds: float | None = 20.0,
     window_sec: float = 10.0,
     step_sec: float = 5.0,
@@ -763,7 +763,7 @@ def run_bitrate_sweep(
     seed: int = 42,
     resume: bool = True,
 ) -> dict:
-    """Re-encode matched videos across H.264 bitrates and quantify M2 ROC-AUC & FPR shift."""
+    """Re-encode matched videos across H.264 bitrates and quantify detector ROC-AUC & FPR shift."""
     if not video_paths:
         raise ValueError("video_paths cannot be empty")
     if not bitrates_kbps:
@@ -804,7 +804,7 @@ def run_bitrate_sweep(
     _, comp_ids = _find_connected_components(parsed_all)
     comp_by_vid = {normalized_clips[i]["video_id"]: int(comp_ids[i]) for i in range(len(normalized_clips))}
 
-    with tempfile.TemporaryDirectory(prefix="cardiobreak_m4_br_") as tmp_root:
+    with tempfile.TemporaryDirectory(prefix="cardiobreak_bitrate_") as tmp_root:
         tmp_dir = Path(tmp_root)
         active_roi_cache = str(tmp_dir / "roi_cache") if roi_cache_dir is None else roi_cache_dir
         # Keep in-memory feature matrices when running standalone CV without pre-fitted fold_models.
@@ -993,8 +993,8 @@ def run_bitrate_sweep(
 def run_window_duration_sweep(
     dataset_root: str = "data/faceforensics_c23",
     model_path: str = "models/face_landmarker.task",
-    cache_dir: str = "cache/m4_roi_signals_35s",
-    results_path: str | None = "cache/m4_window_results.json",
+    cache_dir: str = "cache/roi_signals_35s",
+    results_path: str | None = "cache/window_results.json",
     window_durations: tuple[float, ...] = (10.0, 30.0),
     max_pairs: int | None = 40,
     max_seconds: float | None = 35.0,
@@ -1004,7 +1004,7 @@ def run_window_duration_sweep(
     seed: int = 42,
 ) -> dict:
     """Compare 10s vs 30s analysis windows for latency, FFT resolution, stability, and ROC-AUC."""
-    print("Running Milestone 4C: Window duration sweep (10s vs 30s)...")
+    print("Running window duration sweep (10s vs 30s)...")
     clips = discover_dfd_dataset(dataset_root)
     selected_videos, _ = build_matched_dfd_pairs(
         clips, max_pairs=max_pairs, n_splits=n_splits, seed=seed
@@ -1146,12 +1146,12 @@ def load_ubfc_dataset2_ground_truth(gt_path: str | Path) -> tuple[np.ndarray, np
     return ts_sec, hr_bpm
 
 
-def _index_m1_rgb_cache(m1_cache_dir: str | Path | None) -> dict[int, Path]:
-    """Index existing M1 cache/rgb_signals/*.npz entries by source video byte size."""
+def _index_rppg_rgb_cache(rgb_cache_dir: str | Path | None) -> dict[int, Path]:
+    """Index existing cache/rgb_signals/*.npz entries by source video byte size."""
     index: dict[int, Path] = {}
-    if m1_cache_dir is None:
+    if rgb_cache_dir is None:
         return index
-    root = Path(m1_cache_dir)
+    root = Path(rgb_cache_dir)
     if not root.is_dir():
         return index
     for npz_path in sorted(root.glob("*.npz")):
@@ -1202,7 +1202,7 @@ def _extract_ubfc_rois_safe(
         "cache_dir": str(cache_dir),
     })
     worker = (
-        "import json, sys; from m2_detector import get_multi_roi_video_signals; "
+        "import json, sys; from deepfake_detector import get_multi_roi_video_signals; "
         "cfg = json.loads(sys.argv[1]); "
         "get_multi_roi_video_signals(cfg['video_path'], cfg['model_path'], "
         "cache_dir=cfg['cache_dir'], max_seconds=None, target_height=None)"
@@ -1231,9 +1231,9 @@ def _extract_ubfc_rois_safe(
 def evaluate_ubfc_dataset(
     ubfc_root: str | Path,
     model_path: str = "models/face_landmarker.task",
-    cache_dir: str = "cache/m4_ubfc_signals",
-    m1_cache_dir: str | None = None,
-    results_path: str | None = "cache/m4_ubfc_results.json",
+    cache_dir: str = "cache/ubfc_signals",
+    rgb_cache_dir: str | None = None,
+    results_path: str | None = "cache/ubfc_results.json",
     window_durations: tuple[float, ...] = (10.0, 15.0, 30.0),
     step_sec: float = 5.0,
     isolate_subprocess: bool = True,
@@ -1262,10 +1262,10 @@ def evaluate_ubfc_dataset(
     if not recordings:
         raise RuntimeError(f"No valid UBFC subject folders found under {root}")
 
-    m1_index = _index_m1_rgb_cache(m1_cache_dir)
+    rppg_index = _index_rppg_rgb_cache(rgb_cache_dir)
     print(
         f"Running UBFC evaluation across {len(recordings)} subjects in {root} "
-        f"(indexed {len(m1_index)} M1 cached traces)...",
+        f"(indexed {len(rppg_index)} cached RGB traces)...",
         flush=True,
     )
     by_window = {float(w): {} for w in window_durations}
@@ -1279,12 +1279,12 @@ def evaluate_ubfc_dataset(
                 gt_ts, ref_hr = load_ubfc_dataset2_ground_truth(gt_path)
 
             vid_size = vid_path.stat().st_size
-            m1_npz = m1_index.get(vid_size)
-            if m1_npz is not None:
-                with np.load(m1_npz, allow_pickle=False) as m1_cached:
-                    combined_rgb = m1_cached["smoothed_rgb_signals"].copy()
-                    fps = float(m1_cached["fps"].item())
-                src_tag = "m1_cache"
+            cached_npz = rppg_index.get(vid_size)
+            if cached_npz is not None:
+                with np.load(cached_npz, allow_pickle=False) as rgb_cached:
+                    combined_rgb = rgb_cached["smoothed_rgb_signals"].copy()
+                    fps = float(rgb_cached["fps"].item())
+                src_tag = "rgb_cache"
             else:
                 rois = _extract_ubfc_rois_safe(
                     vid_path,
@@ -1300,7 +1300,7 @@ def evaluate_ubfc_dataset(
                 any_valid = np.any(valid, axis=0)
                 for t_i in np.flatnonzero(any_valid):
                     combined_rgb[t_i] = np.mean(stacked[valid[:, t_i], t_i], axis=0)
-                src_tag = "m4_cache" if rois.get("from_cache") else "extracted"
+                src_tag = "roi_cache" if rois.get("from_cache") else "extracted"
 
             processed = interpolate_missing_rgb(combined_rgb, max_gap=5)
             video_ts = np.arange(len(processed), dtype=np.float64) / fps
@@ -1363,19 +1363,19 @@ def evaluate_ubfc_dataset(
 
 
 # ============================================================
-# SAVED M2/M3 BOOTSTRAPPING & PUBLICATION PLOTS
+# SAVED DETECTOR & ATTACK BOOTSTRAPPING & PUBLICATION PLOTS
 # ============================================================
 
 
 def compute_saved_milestone_bootstraps(
-    m2_bundle: dict,
-    m3_results_path: str | Path = "cache/m3_results.json",
+    detector_bundle: dict,
+    attack_results_path: str | Path = "cache/attack_results.json",
     n_boot: int = 1000,
     seed: int = 42,
 ) -> dict:
-    """Compute paired connected-component 1,000-iter 95% CIs for saved M2 & M3 outputs."""
-    clean_vpreds = m2_bundle["clean_video_predictions"]
-    video_meta = m2_bundle["video_meta"]
+    """Compute paired connected-component 1,000-iter 95% CIs for detector & attack outputs."""
+    clean_vpreds = detector_bundle["clean_video_predictions"]
+    video_meta = detector_bundle["video_meta"]
     parsed_pairs = [_extract_pair_fields(video_meta[v["video_id"]], i) for i, v in enumerate(clean_vpreds)]
     _, comp_ids = _find_connected_components(parsed_pairs)
 
@@ -1390,7 +1390,7 @@ def compute_saved_milestone_bootstraps(
         for i, vp in enumerate(clean_vpreds)
     ]
 
-    m2_auc_ci = bootstrap_subject_metric(
+    detector_auc_ci = bootstrap_subject_metric(
         comp_ids.tolist(),
         clean_items,
         lambda items: _safe_roc_auc(
@@ -1400,7 +1400,7 @@ def compute_saved_milestone_bootstraps(
         n_boot=n_boot,
         seed=seed,
     )
-    m2_acc_ci = bootstrap_subject_metric(
+    detector_acc_ci = bootstrap_subject_metric(
         comp_ids.tolist(),
         clean_items,
         lambda items: float(np.mean([it["pred_label"] == it["true_label"] for it in items])),
@@ -1408,11 +1408,11 @@ def compute_saved_milestone_bootstraps(
         seed=seed,
     )
 
-    m3_boot = {}
-    m3_file = Path(m3_results_path)
-    if m3_file.is_file():
-        saved_m3 = json.loads(m3_file.read_text(encoding="utf-8"))
-        for v_name, v_data in saved_m3.get("variants", {}).items():
+    attack_boot = {}
+    attack_file = Path(attack_results_path)
+    if attack_file.is_file():
+        saved_attack = json.loads(attack_file.read_text(encoding="utf-8"))
+        for v_name, v_data in saved_attack.get("variants", {}).items():
             clips_list = v_data.get("clips", [])
             if not clips_list:
                 continue
@@ -1459,7 +1459,7 @@ def compute_saved_milestone_bootstraps(
                 n_boot=n_boot,
                 seed=seed,
             )
-            m3_boot[v_name] = {
+            attack_boot[v_name] = {
                 "attacked_roc_auc_ci": atk_auc_ci,
                 "auc_drop_ci": drop_ci,
                 "bypass_rate_ci": bypass_ci,
@@ -1467,22 +1467,22 @@ def compute_saved_milestone_bootstraps(
             }
 
     return {
-        "m2": {"video_roc_auc_ci": m2_auc_ci, "video_accuracy_ci": m2_acc_ci},
-        "m3": m3_boot,
+        "m2": {"video_roc_auc_ci": detector_auc_ci, "video_accuracy_ci": detector_acc_ci},
+        "m3": attack_boot,
     }
 
 
-def generate_m4_plots(
+def generate_benchmark_plots(
     summary: dict,
     figures_dir: str | Path = "figures",
-    m2_results: dict | None = None,
+    detector_results: dict | None = None,
 ) -> dict[str, str]:
-    """Export publication-quality matplotlib figures summarizing Milestones 1-4."""
+    """Export publication-quality matplotlib figures summarizing all evaluation stages."""
     fig_dir = Path(figures_dir)
     fig_dir.mkdir(parents=True, exist_ok=True)
     saved_paths: dict[str, str] = {}
 
-    # 1. M1 UBFC MAE with 95% Bootstrapped CI (when evaluated)
+    # 1. rPPG UBFC MAE with 95% Bootstrapped CI (when evaluated)
     ubfc_windows = summary.get("ubfc", {}).get("windows", {})
     if ubfc_windows:
         preferred_key = "15s" if "15s" in ubfc_windows else next(iter(ubfc_windows))
@@ -1495,9 +1495,9 @@ def generate_m4_plots(
             fig, ax = plt.subplots(figsize=(6.5, 4.2))
             colors = ["#4C9F70", "#2B6CB0", "#D97706"]
             ax.bar(algs, pts, yerr=[err_lo, err_hi], capsize=6, color=colors[: len(algs)], alpha=0.9)
-            ax.axhline(5.0, color="#DC2626", linestyle="--", linewidth=1.3, label="M1 Gate (5.0 BPM)")
+            ax.axhline(5.0, color="#DC2626", linestyle="--", linewidth=1.3, label="MAE Gate (5.0 BPM)")
             ax.set_ylabel("MAE (BPM)")
-            ax.set_title(f"M1 UBFC-rPPG Heart-Rate Error ({preferred_key}, 95% Subject CI)")
+            ax.set_title(f"UBFC-rPPG Heart-Rate Error ({preferred_key}, 95% Subject CI)")
             ax.legend(frameon=False)
             ax.grid(axis="y", alpha=0.3)
             fig.tight_layout()
@@ -1506,16 +1506,16 @@ def generate_m4_plots(
             plt.close(fig)
             saved_paths["m1_hr_ci"] = str(out_p)
 
-    # 2. M2 Feature Progression Bar Chart (when m2_results dict provided)
-    if m2_results and m2_results.get("models"):
+    # 2. Detector Feature Progression Bar Chart (when detector_results dict provided)
+    if detector_results and detector_results.get("models"):
         stage_order = [
             ("coherence_logreg", "Coherence"),
             ("coherence_sync_logreg", "Coherence+PLV"),
             ("coherence_plus_pivot_logreg", "Coherence+PLV+Pivot"),
         ]
-        avail = [(k, lbl) for k, lbl in stage_order if k in m2_results["models"]]
+        avail = [(k, lbl) for k, lbl in stage_order if k in detector_results["models"]]
         if avail:
-            aucs = [m2_results["models"][k]["video_roc_auc"] for k, _ in avail]
+            aucs = [detector_results["models"][k]["video_roc_auc"] for k, _ in avail]
             lbls = [lbl for _, lbl in avail]
             fig, ax = plt.subplots(figsize=(6.8, 4.2))
             bars = ax.bar(lbls, aucs, color=["#94A3B8", "#60A5FA", "#1D4ED8"])
@@ -1639,29 +1639,29 @@ def generate_m4_plots(
 
 
 def _load_cached_stage_json(path: Path, label: str) -> dict | None:
-    """Load an already-completed M4 sub-stage JSON file when resuming."""
+    """Load an already-completed benchmark sub-stage JSON file when resuming."""
     if not path.is_file():
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        print(f"Resumed Milestone {label} results from {path}")
+        print(f"Resumed {label} results from {path}")
         return data
     except Exception:
         return None
 
 
-def run_m4(
+def run_forensics_benchmark(
     dataset_root: str = "data/faceforensics_c23",
     ubfc_root: str | None = None,
     model_path: str = "models/face_landmarker.task",
-    m1_cache_dir: str | None = "cache/rgb_signals",
-    m2_cache_dir: str = "cache/m2_roi_signals",
-    m2_results_path: str = "cache/m2_results.json",
-    m3_results_path: str = "cache/m3_results.json",
-    m4_cache_dir: str = "cache/m4",
-    results_path: str = "cache/m4_results.json",
+    ubfc_rgb_cache_dir: str | None = "cache/rgb_signals",
+    roi_cache_dir: str = "cache/roi_signals",
+    detector_results_path: str = "cache/detector_results.json",
+    attack_results_path: str = "cache/attack_results.json",
+    benchmark_cache_dir: str = "cache/benchmark",
+    results_path: str = "cache/benchmark_results.json",
     figures_dir: str = "figures",
-    m2_max_pairs: int | None = 80,
+    detector_max_pairs: int | None = 80,
     corneal_max_pairs: int = 10,
     bitrate_max_clips: int | None = None,
     window_max_pairs: int | None = 40,
@@ -1674,16 +1674,16 @@ def run_m4(
     n_boot: int = 1000,
     seed: int = 42,
 ) -> dict:
-    """Execute Milestone 4 corneal study, compression/window sweeps, bootstrapping & plotting."""
-    print("Running Milestone 4...")
-    m4_root = Path(m4_cache_dir)
-    m4_root.mkdir(parents=True, exist_ok=True)
+    """Execute corneal study, compression/window sweeps, bootstrapping & plotting."""
+    print("Running forensics benchmark suite...")
+    bench_root = Path(benchmark_cache_dir)
+    bench_root.mkdir(parents=True, exist_ok=True)
 
-    m2_bundle = _fit_frozen_m2_fold_models(
+    detector_bundle = _fit_frozen_detector_folds(
         dataset_root=dataset_root,
         model_path=model_path,
-        m2_cache_dir=m2_cache_dir,
-        max_pairs=m2_max_pairs,
+        cache_dir=roi_cache_dir,
+        max_pairs=detector_max_pairs,
         max_seconds=20.0,
         window_sec=10.0,
         step_sec=5.0,
@@ -1693,16 +1693,16 @@ def run_m4(
     )
 
     bootstraps = compute_saved_milestone_bootstraps(
-        m2_bundle=m2_bundle,
-        m3_results_path=m3_results_path,
+        detector_bundle=detector_bundle,
+        attack_results_path=attack_results_path,
         n_boot=n_boot,
         seed=seed,
     )
 
-    corneal_path = m4_root / "m4_corneal_results.json"
+    corneal_path = bench_root / "corneal_results.json"
     corneal_summary = {}
     if run_corneal:
-        cached_corneal = _load_cached_stage_json(corneal_path, "4A (Corneal)") if resume else None
+        cached_corneal = _load_cached_stage_json(corneal_path, "Corneal Study") if resume else None
         corneal_summary = (
             cached_corneal
             if cached_corneal is not None
@@ -1718,19 +1718,19 @@ def run_m4(
 
     bitrate_summary = {}
     if run_bitrate:
-        sweep_clips = [m2_bundle["video_meta"][v["video_id"]] for v in m2_bundle["clean_video_predictions"]]
+        sweep_clips = [detector_bundle["video_meta"][v["video_id"]] for v in detector_bundle["clean_video_predictions"]]
         if bitrate_max_clips is not None:
             sweep_clips = sweep_clips[:bitrate_max_clips]
-        print(f"Running Milestone 4B: H.264 bitrate sweep on {len(sweep_clips)} matched clips...")
+        print(f"Running H.264 bitrate sweep on {len(sweep_clips)} matched clips...")
         bitrate_summary = run_bitrate_sweep(
             sweep_clips,
             bitrates_kbps=bitrates_kbps,
             model_path=model_path,
-            fold_models=m2_bundle["fold_models"],
-            video_to_fold=m2_bundle["video_to_fold"],
-            landmark_cache_dir=str(m4_root / "landmarks"),
+            fold_models=detector_bundle["fold_models"],
+            video_to_fold=detector_bundle["video_to_fold"],
+            landmark_cache_dir=str(bench_root / "landmarks"),
             roi_cache_dir=None,
-            results_path=str(m4_root / "m4_bitrate_results.json"),
+            results_path=str(bench_root / "bitrate_results.json"),
             max_seconds=20.0,
             window_sec=10.0,
             step_sec=5.0,
@@ -1741,17 +1741,17 @@ def run_m4(
             resume=resume,
         )
 
-    window_path = m4_root / "m4_window_results.json"
+    window_path = bench_root / "window_results.json"
     window_summary = {}
     if run_window:
-        cached_window = _load_cached_stage_json(window_path, "4C (Window)") if resume else None
+        cached_window = _load_cached_stage_json(window_path, "Window Duration Sweep") if resume else None
         window_summary = (
             cached_window
             if cached_window is not None
             else run_window_duration_sweep(
                 dataset_root=dataset_root,
                 model_path=model_path,
-                cache_dir=str(m4_root / "roi_signals_35s"),
+                cache_dir=str(bench_root / "roi_signals_35s"),
                 results_path=str(window_path),
                 window_durations=(10.0, 30.0),
                 max_pairs=window_max_pairs,
@@ -1761,18 +1761,18 @@ def run_m4(
             )
         )
 
-    ubfc_path = m4_root / "m4_ubfc_results.json"
+    ubfc_path = bench_root / "ubfc_results.json"
     ubfc_summary = {}
     if run_ubfc and ubfc_root is not None:
-        cached_ubfc = _load_cached_stage_json(ubfc_path, "M1 (UBFC)") if resume else None
+        cached_ubfc = _load_cached_stage_json(ubfc_path, "UBFC") if resume else None
         ubfc_summary = (
             cached_ubfc
             if cached_ubfc is not None
             else evaluate_ubfc_dataset(
                 ubfc_root=ubfc_root,
                 model_path=model_path,
-                cache_dir=str(m4_root / "ubfc_signals"),
-                m1_cache_dir=m1_cache_dir,
+                cache_dir=str(bench_root / "ubfc_signals"),
+                rgb_cache_dir=ubfc_rgb_cache_dir,
                 results_path=str(ubfc_path),
                 window_durations=(10.0, 15.0, 30.0),
                 n_boot=n_boot,
@@ -1780,10 +1780,10 @@ def run_m4(
             )
         )
 
-    m2_saved = None
-    m2_file = Path(m2_results_path)
-    if m2_file.is_file():
-        m2_saved = json.loads(m2_file.read_text(encoding="utf-8"))
+    detector_saved = None
+    detector_file = Path(detector_results_path)
+    if detector_file.is_file():
+        detector_saved = json.loads(detector_file.read_text(encoding="utf-8"))
 
     summary = {
         "bootstraps": bootstraps,
@@ -1792,13 +1792,15 @@ def run_m4(
         "window_sweep": window_summary,
         "ubfc": ubfc_summary,
     }
-    figures = generate_m4_plots(summary, figures_dir=figures_dir, m2_results=m2_saved)
+    figures = generate_benchmark_plots(
+        summary, figures_dir=figures_dir, detector_results=detector_saved
+    )
     summary["figures"] = figures
 
     _atomic_write_json(Path(results_path), summary)
-    print(f"Saved Milestone 4 results to {results_path}")
+    print(f"Saved forensics benchmark results to {results_path}")
     return summary
 
 
 if __name__ == "__main__":
-    run_m4()
+    run_forensics_benchmark()

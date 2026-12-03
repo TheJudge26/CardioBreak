@@ -1,4 +1,4 @@
-"""Milestone 3: Red-Team Adversarial Pulse Injection.
+"""Adversarial rPPG Pulse Injection Attacker.
 
 Implements:
 - 8-bit TPDF dithering to preserve sub-LSB physiological signals
@@ -8,7 +8,7 @@ Implements:
   * Variant C: Per-patch phase and amplitude jitter across facial skin ROIs
 - Feathered facial skin alpha matte compositing (excluding eyes, eyebrows, mouth)
 - Lossless FFV1 (rgb24) or PNG sequence export without H.264/yuv420p confounds
-- Out-of-fold M2 detector attack bypass evaluation and AUC collapse reporting
+- Out-of-fold deepfake detector attack bypass evaluation and AUC collapse reporting
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ import imageio_ffmpeg
 import numpy as np
 from sklearn.metrics import roc_auc_score
 
-from m1_rppg import (
+from rppg_core import (
     _extract_roi_rgb_means,
     calculate_lower_cheek_boundary,
     calculate_timestamp,
@@ -38,7 +38,7 @@ from m1_rppg import (
     mouth_indices,
     smooth_landmark_coordinates,
 )
-from m2_detector import (
+from deepfake_detector import (
     _aggregate_video_predictions,
     _build_classifier_pipeline,
     build_matched_dfd_pairs,
@@ -69,7 +69,7 @@ OUTER_LIPS_CONTOUR = (
 )
 
 DEFAULT_HEMOGLOBIN_WEIGHTS = (0.3, 1.0, 0.3)  # RGB optical absorption weighting
-M3_ROI_PATCHES = ("forehead", "left_cheek", "right_cheek", "skin_rest")
+SKIN_ROI_PATCHES = ("forehead", "left_cheek", "right_cheek", "skin_rest")
 
 
 # ============================================================
@@ -168,7 +168,7 @@ def generate_variant_b(
 
 def generate_variant_c(
     duration_sec: float,
-    roi_names: list | tuple = M3_ROI_PATCHES,
+    roi_names: list | tuple = SKIN_ROI_PATCHES,
     fs: float = 30.0,
     bpm: float = 75.0,
     amplitude: float = 1.0,
@@ -295,7 +295,7 @@ def build_feathered_skin_alpha_maps(
     soft_patches = {}
     patch_sigma = max(5.0, float(feather_sigma) * 1.5)
     weight_sum = np.zeros((height, width), dtype=np.float32)
-    for name in M3_ROI_PATCHES:
+    for name in SKIN_ROI_PATCHES:
         blurred = cv2.GaussianBlur(
             patch_masks[name].astype(np.float32) / 255.0,
             (0, 0),
@@ -308,7 +308,7 @@ def build_feathered_skin_alpha_maps(
     safe_sum = np.maximum(weight_sum, 1e-6)
     fallback_rest = (weight_sum <= 1e-6).astype(np.float32)
     out = {"skin_alpha": skin_alpha}
-    for name in M3_ROI_PATCHES:
+    for name in SKIN_ROI_PATCHES:
         norm_w = soft_patches[name] / safe_sum
         if name == "skin_rest":
             norm_w = np.where(weight_sum > 1e-6, norm_w, fallback_rest)
@@ -372,7 +372,7 @@ def _generate_variant_waveforms(
     if key in ("c", "variant_c"):
         return generate_variant_c(
             duration_sec,
-            roi_names=M3_ROI_PATCHES,
+            roi_names=SKIN_ROI_PATCHES,
             fs=fps,
             bpm=bpm,
             amplitude=amplitude,
@@ -509,7 +509,7 @@ def inject_variants_into_video(
                         )
                     else:
                         spatial_pulse = np.zeros((out_h, out_w), dtype=np.float64)
-                        for patch_name in M3_ROI_PATCHES:
+                        for patch_name in SKIN_ROI_PATCHES:
                             spatial_pulse += alpha_maps[patch_name] * float(
                                 w_dict[patch_name][frame_index]
                             )
@@ -611,14 +611,14 @@ def inject_pulse_into_video(
 
 
 # ============================================================
-# END-TO-END MILESTONE 3 RED-TEAM EVALUATION
+# END-TO-END ADVERSARIAL PULSE ATTACK EVALUATION
 # ============================================================
 
 
-def _fit_frozen_m2_fold_models(
+def _fit_frozen_detector_folds(
     dataset_root: str,
     model_path: str,
-    m2_cache_dir: str,
+    cache_dir: str,
     max_pairs: int | None,
     max_seconds: float | None,
     window_sec: float,
@@ -627,7 +627,7 @@ def _fit_frozen_m2_fold_models(
     target_height: int | None,
     seed: int,
 ):
-    """Rebuild M2's 5-fold connected-component models and clean OOF baseline cleanly."""
+    """Rebuild the 5-fold connected-component detector models and clean OOF baseline."""
     clips = discover_dfd_dataset(dataset_root)
     selected_videos, _ = build_matched_dfd_pairs(
         clips, max_pairs=max_pairs, n_splits=n_splits, seed=seed
@@ -640,7 +640,7 @@ def _fit_frozen_m2_fold_models(
             rois = get_multi_roi_video_signals(
                 clip["video_path"],
                 model_path,
-                cache_dir=m2_cache_dir,
+                cache_dir=cache_dir,
                 max_seconds=max_seconds,
                 target_height=target_height,
             )
@@ -853,7 +853,7 @@ def _score_attacked_video_oof(
     }
 
 
-def _summarize_m3_results(
+def _summarize_attack_results(
     variants: tuple[str, ...],
     per_clip_by_variant: dict[str, list[dict]],
     skipped_by_variant: dict[str, list[dict]],
@@ -864,7 +864,7 @@ def _summarize_m3_results(
     amplitude: float,
     require_nonempty: bool = False,
 ) -> dict:
-    """Assemble M3 per-variant attack summary metrics and optionally save JSON."""
+    """Assemble per-variant attack summary metrics."""
     variant_summaries = {}
     for v in variants:
         per_clip = per_clip_by_variant[v]
@@ -919,17 +919,17 @@ def _atomic_write_json(path: Path, payload: dict) -> None:
             tmp_path.unlink()
 
 
-def run_m3(
+def run_pulse_attack(
     dataset_root: str = "data/faceforensics_c23",
     model_path: str = "models/face_landmarker.task",
-    m2_cache_dir: str = "cache/m2_roi_signals",
-    m3_output_dir: str = "data/injected_samples",
-    m3_cache_dir: str = "cache/m3_roi_signals",
-    results_path: str = "cache/m3_results.json",
+    detector_cache_dir: str = "cache/roi_signals",
+    injected_output_dir: str = "data/injected_samples",
+    attack_cache_dir: str = "cache/attack_roi_signals",
+    results_path: str = "cache/attack_results.json",
     variants: tuple[str, ...] = ("variant_a", "variant_b", "variant_c"),
     max_clips: int | None = None,
-    m2_max_pairs: int | None = 80,
-    m2_max_seconds: float | None = 20.0,
+    detector_max_pairs: int | None = 80,
+    detector_max_seconds: float | None = 20.0,
     attack_max_seconds: float = 15.0,
     window_sec: float = 10.0,
     step_sec: float = 5.0,
@@ -942,14 +942,14 @@ def run_m3(
     resume: bool = True,
     seed: int = 42,
 ) -> dict:
-    """Inject synthetic pulses into M2 true-positive fakes across Variants A/B/C and quantify bypass."""
-    print("Running Milestone 3...")
-    m2_bundle = _fit_frozen_m2_fold_models(
+    """Inject synthetic pulses into true-positive fake videos across Variants A/B/C and quantify bypass."""
+    print("Running adversarial pulse injection attack...")
+    detector_bundle = _fit_frozen_detector_folds(
         dataset_root=dataset_root,
         model_path=model_path,
-        m2_cache_dir=m2_cache_dir,
-        max_pairs=m2_max_pairs,
-        max_seconds=m2_max_seconds,
+        cache_dir=detector_cache_dir,
+        max_pairs=detector_max_pairs,
+        max_seconds=detector_max_seconds,
         window_sec=window_sec,
         step_sec=step_sec,
         n_splits=n_splits,
@@ -957,26 +957,26 @@ def run_m3(
         seed=seed,
     )
 
-    clean_vpreds = m2_bundle["clean_video_predictions"]
+    clean_vpreds = detector_bundle["clean_video_predictions"]
     clean_auc = float(
         roc_auc_score(
             [v["true_label"] for v in clean_vpreds],
             [v["mean_prob"] for v in clean_vpreds],
         )
     )
-    tp_targets = m2_bundle["clean_tp_fakes"]
+    tp_targets = detector_bundle["clean_tp_fakes"]
     if max_clips is not None:
         tp_targets = tp_targets[:max_clips]
     if not tp_targets:
-        raise RuntimeError("No true-positive fake videos available from Milestone 2.")
+        raise RuntimeError("No true-positive fake videos available from deepfake detector baseline.")
 
     print(
-        f"Clean M2 Video ROC-AUC={clean_auc:.4f} | Attacking {len(tp_targets)} "
+        f"Clean Detector Video ROC-AUC={clean_auc:.4f} | Attacking {len(tp_targets)} "
         f"true-positive fakes across {len(variants)} variants in single-pass mode..."
     )
 
     clean_prob_by_vid = {v["video_id"]: v["mean_prob"] for v in clean_vpreds}
-    out_dir = Path(m3_output_dir)
+    out_dir = Path(injected_output_dir)
     res_file = Path(results_path) if results_path else None
     per_clip_by_variant = {v: [] for v in variants}
     skipped_by_variant = {v: [] for v in variants}
@@ -1004,7 +1004,7 @@ def run_m3(
             pass
 
     # Write transient purged FFV1 files to fast local temp storage to avoid Drive FUSE stalls.
-    with tempfile.TemporaryDirectory(prefix="cardiobreak_m3_") as tmp_root:
+    with tempfile.TemporaryDirectory(prefix="cardiobreak_attack_") as tmp_root:
         tmp_dir = Path(tmp_root)
 
         for clip_num, target in enumerate(tp_targets, start=1):
@@ -1013,9 +1013,9 @@ def run_m3(
             if not pending_variants:
                 continue
 
-            clip_meta = m2_bundle["video_meta"][vid]
-            fold_idx = m2_bundle["video_to_fold"][vid]
-            fold_model = m2_bundle["fold_models"][fold_idx]
+            clip_meta = detector_bundle["video_meta"][vid]
+            fold_idx = detector_bundle["video_to_fold"][vid]
+            fold_model = detector_bundle["fold_models"][fold_idx]
 
             safe_stem = Path(vid.replace("/", "__")).stem
             use_local_tmp = purge_after_eval and clip_num > keep_sample_videos
@@ -1055,7 +1055,7 @@ def run_m3(
                         str(mkv_path),
                         fold_model=fold_model,
                         model_path=model_path,
-                        cache_dir=m3_cache_dir,
+                        cache_dir=attack_cache_dir,
                         window_sec=window_sec,
                         step_sec=step_sec,
                         max_seconds=attack_max_seconds,
@@ -1096,7 +1096,7 @@ def run_m3(
             )
 
             if res_file is not None:
-                partial = _summarize_m3_results(
+                partial = _summarize_attack_results(
                     variants,
                     per_clip_by_variant,
                     skipped_by_variant,
@@ -1109,7 +1109,7 @@ def run_m3(
                 )
                 _atomic_write_json(res_file, partial)
 
-    summary = _summarize_m3_results(
+    summary = _summarize_attack_results(
         variants,
         per_clip_by_variant,
         skipped_by_variant,
@@ -1129,10 +1129,10 @@ def run_m3(
 
     if res_file is not None:
         _atomic_write_json(res_file, summary)
-        print(f"Saved Milestone 3 results to {res_file}")
+        print(f"Saved attack results to {res_file}")
 
     return summary
 
 
 if __name__ == "__main__":
-    run_m3()
+    run_pulse_attack()

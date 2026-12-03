@@ -1,4 +1,4 @@
-"""Unit and integration tests for Milestone 2 (m2_detector.py)."""
+"""Unit and integration tests for rPPG deepfake detector (deepfake_detector.py)."""
 
 from __future__ import annotations
 
@@ -15,8 +15,12 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from m1_rppg import extract_chrom, extract_multi_roi_rgb_signals, extract_video_rgb_signals
-from m2_detector import (
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from rppg_core import extract_chrom, extract_multi_roi_rgb_signals, extract_video_rgb_signals
+from deepfake_detector import (
     COHERENCE_FEATURE_NAMES,
     PIVOT_FEATURE_NAMES,
     SYNC_FEATURE_NAMES,
@@ -28,7 +32,7 @@ from m2_detector import (
     extract_video_window_features,
     get_multi_roi_video_signals,
     parse_video_identity_metadata,
-    run_m2,
+    run_deepfake_detector,
     split_by_connected_identities,
     train_and_evaluate_detector,
 )
@@ -368,9 +372,9 @@ class TestDetectorTrainingAndVoting(unittest.TestCase):
             train_and_evaluate_detector(X_nan, y, [("A", "A"), ("B", "B"), ("C", "C"), ("D", "D")], n_splits=2)
 
 
-class TestRunM2Integration(unittest.TestCase):
+class TestRunDetectorIntegration(unittest.TestCase):
 
-    def test_run_m2_end_to_end_mocked_video_extraction(self):
+    def test_run_deepfake_detector_end_to_end_mocked_video_extraction(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             dfd_dir = root / "dfd_dataset"
@@ -397,10 +401,10 @@ class TestRunM2Integration(unittest.TestCase):
                     seed=actor_num * 10 + int(is_fake),
                 )
 
-            results_file = root / "m2_results.json"
-            with patch("m2_detector.get_multi_roi_video_signals", side_effect=fake_extractor):
+            results_file = root / "detector_results.json"
+            with patch("deepfake_detector.get_multi_roi_video_signals", side_effect=fake_extractor):
                 with redirect_stdout(io.StringIO()):
-                    summary = run_m2(
+                    summary = run_deepfake_detector(
                         dataset_root=str(dfd_dir),
                         model_path=str(root / "dummy.task"),
                         cache_dir=str(root / "cache"),
@@ -528,7 +532,7 @@ class TestMultiRoiExtractionAndCache(unittest.TestCase):
 
             with (
                 patch.dict(sys.modules, {"mediapipe": fake_mp}),
-                patch("m1_rppg.create_face_landmarker", return_value=FakeLandmarker()),
+                patch("rppg_core.create_face_landmarker", return_value=FakeLandmarker()),
             ):
                 first = get_multi_roi_video_signals(
                     video_path, model_path, cache_dir=cache_dir, max_seconds=5.0, target_height=240
@@ -542,7 +546,7 @@ class TestMultiRoiExtractionAndCache(unittest.TestCase):
 
             # Second load must hit cache without calling extract_multi_roi_rgb_signals
             with patch(
-                "m2_detector.extract_multi_roi_rgb_signals",
+                "deepfake_detector.extract_multi_roi_rgb_signals",
                 side_effect=AssertionError("Expected cache hit"),
             ):
                 second = get_multi_roi_video_signals(
@@ -551,20 +555,20 @@ class TestMultiRoiExtractionAndCache(unittest.TestCase):
             self.assertTrue(second["from_cache"])
             np.testing.assert_allclose(first["forehead"], second["forehead"])
 
-            # Direct call to m1_rppg.extract_multi_roi_rgb_signals also respects max_frames
+            # Direct call to rppg_core.extract_multi_roi_rgb_signals also respects max_frames
             with (
                 patch.dict(sys.modules, {"mediapipe": fake_mp}),
-                patch("m1_rppg.create_face_landmarker", return_value=FakeLandmarker()),
+                patch("rppg_core.create_face_landmarker", return_value=FakeLandmarker()),
             ):
                 direct = extract_multi_roi_rgb_signals(
                     str(video_path), str(model_path), max_frames=3, target_height=None
                 )
             self.assertEqual(direct["num_frames"], 3)
 
-            # Verify refactored M1 extract_video_rgb_signals still returns identical shape & cheek mean
+            # Verify extract_video_rgb_signals returns expected shape & cheek mean
             with (
                 patch.dict(sys.modules, {"mediapipe": fake_mp}),
-                patch("m1_rppg.create_face_landmarker", return_value=FakeLandmarker()),
+                patch("rppg_core.create_face_landmarker", return_value=FakeLandmarker()),
             ):
                 raw_rgb, smoothed_rgb, raw_mot, smooth_mot, fps = extract_video_rgb_signals(
                     str(video_path), str(model_path)

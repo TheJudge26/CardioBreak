@@ -1,4 +1,4 @@
-# Lossless Adversarial Injected Samples (Milestone 3)
+# Lossless Adversarial Injected Samples (`pulse_attacker.py`)
 
 This directory stores adversarial attack samples injected with synthetic pulse modulations.
 

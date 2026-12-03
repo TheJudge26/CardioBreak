@@ -22,7 +22,7 @@ Biological deepfake detectors such as FakeCatcher rely on cross-region photoplet
 
 | Source / Chapter | Concepts | Role in CardioBreak |
 |---|---|---|
-| **Szeliski Ch. 2 (Image Formation)** | Diffuse vs. specular reflectance, RGB color channels, temporal sampling rate | Separates subsurface diffuse blood-volume absorption (`m1_rppg.py`) from surface corneal specular glints (`m4_eval.py`); calibrates exact `CAP_PROP_FPS` sampling. |
+| **Szeliski Ch. 2 (Image Formation)** | Diffuse vs. specular reflectance, RGB color channels, temporal sampling rate | Separates subsurface diffuse blood-volume absorption (`rppg_core.py`) from surface corneal specular glints (`forensics_benchmark.py`); calibrates exact `CAP_PROP_FPS` sampling. |
 | **Szeliski Ch. 3 (Image Processing)** | Linear detrending, Butterworth bandpass filtering, FFT spectral peaks, Gaussian feathering, thresholding | Temporal `detrend` + 4th-order zero-phase `butter(..., output='sos')` / `sosfiltfilt` (`0.7–3.0 Hz`), `rfft` BPM estimation, Gaussian skin matte feathering, and corneal glint segmentation. |
 | **Szeliski Ch. 7 & Ch. 9 (Features & Motion)** | Region tracking across frames, crop alignment | Temporal EMA landmark smoothing (`smoothing_factor=0.7`) across forehead and cheeks; left/right corneal crop registration and horizontal reflection alignment. |
 | **Szeliski Ch. 10 (Computational Photography)** | Alpha matte compositing, chrominance blending | Feathered facial skin alpha matte $\alpha(x,y,t) \in [0,1]$ excluding eyes, eyebrows, and mouth contours (`build_feathered_skin_alpha_maps`) with hemoglobin-weighted RGB modulation + TPDF dithering. |
@@ -115,8 +115,8 @@ Double H.264 recompression with `4:2:0` chroma subsampling shifts chrominance/re
 - **UBFC-rPPG (`n = 8`, stationary heart-rate estimation):** Extending `10s → 30s` improves spectral bin resolution (`6.0 → 2.0 BPM`) and lowers MAE (`POS: 2.97 → 2.51`, `CHROM: 3.36 → 2.42`, `Green: 6.53 → 3.96 BPM`) at the cost of `3x` higher startup latency.
 - **DFD Deepfake Detection (`n = 25` usable clips):** Increasing window length from **`10s`** (`ROC-AUC = 0.6026`, `Acc = 0.5600`) to **`30s`** (`ROC-AUC = 0.4615`, `Acc = 0.5200`) degrades detection because `30s` reduces per-clip window counts (fewer majority-vote samples) and integrates speech/head-pose changes across long windows.
 
-### 6.4 Live Real-Time Webcam Demo ([demo.py](demo.py))
-`RealtimeRPPGTracker` buffers sliding `10s` forehead/cheek RGB traces, uniformly resamples timestamps to `30.0 Hz` to compensate for webcam frame-rate jitter, updates `POS`/`CHROM` + spectral SNR every `0.5s`, and overlays facial contours plus a scrolling pulse sparkline (`python demo.py` or `python demo.py --video <clip>`).
+### 6.4 Live Real-Time Webcam Demo ([webcam_demo.py](webcam_demo.py))
+`RealtimeRPPGTracker` buffers sliding `10s` forehead/cheek RGB traces, uniformly resamples timestamps to `30.0 Hz` to compensate for webcam frame-rate jitter, updates `POS`/`CHROM` + spectral SNR every `0.5s`, and overlays facial contours plus a scrolling pulse sparkline (`python webcam_demo.py` or `python webcam_demo.py --video <clip>`).
 
 ---
 
