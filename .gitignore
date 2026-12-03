@@ -102,7 +102,9 @@ data/injected_samples/*
 *.npy
 *.npz
 
-# Outputs & Reports
+# Outputs, Caches & Reports
+cache/
+figures/
 outputs/
 results/
 logs/

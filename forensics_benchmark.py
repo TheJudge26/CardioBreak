@@ -36,6 +36,7 @@ from sklearn.metrics import accuracy_score, roc_auc_score
 from rppg_core import (
     calculate_timestamp,
     create_face_landmarker,
+    ensure_face_landmarker_model,
     evaluate_hr_methods,
     extract_chrom,
     extract_green,
@@ -630,7 +631,7 @@ def track_video_landmarks(
 ) -> tuple[list[np.ndarray | None], float]:
     """Run single-pass MediaPipe landmark tracking and atomically cache smoothed coords."""
     v_path = Path(video_path)
-    m_path = Path(model_path)
+    m_path = ensure_face_landmarker_model(model_path, auto_download=True)
     v_size = v_path.stat().st_size
     m_size = m_path.stat().st_size
     key = (
@@ -1176,9 +1177,10 @@ def _extract_ubfc_rois_safe(
 ) -> dict:
     """Load UBFC multi-ROI cache or extract safely in an isolated child process."""
     vid_size = vid_path.stat().st_size
+    resolved_model = ensure_face_landmarker_model(model_path, auto_download=True)
     cache_path = get_multi_roi_cache_path(
         vid_path,
-        model_path,
+        resolved_model,
         cache_dir=cache_dir,
         target_height=None,
         max_seconds=None,
@@ -1638,16 +1640,22 @@ def generate_benchmark_plots(
     return saved_paths
 
 
-def _load_cached_stage_json(path: Path, label: str) -> dict | None:
+def _load_cached_stage_json(
+    path: Path,
+    label: str,
+    fallback_path: Path | None = None,
+) -> dict | None:
     """Load an already-completed benchmark sub-stage JSON file when resuming."""
-    if not path.is_file():
-        return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        print(f"Resumed {label} results from {path}")
-        return data
-    except Exception:
-        return None
+    for candidate in (path, fallback_path):
+        if candidate is None or not candidate.is_file():
+            continue
+        try:
+            data = json.loads(candidate.read_text(encoding="utf-8"))
+            print(f"Resumed {label} results from {candidate}")
+            return data
+        except Exception:
+            continue
+    return None
 
 
 def run_forensics_benchmark(
@@ -1702,7 +1710,15 @@ def run_forensics_benchmark(
     corneal_path = bench_root / "corneal_results.json"
     corneal_summary = {}
     if run_corneal:
-        cached_corneal = _load_cached_stage_json(corneal_path, "Corneal Study") if resume else None
+        cached_corneal = (
+            _load_cached_stage_json(
+                corneal_path,
+                "Corneal Study",
+                fallback_path=bench_root / "m4_corneal_results.json",
+            )
+            if resume
+            else None
+        )
         corneal_summary = (
             cached_corneal
             if cached_corneal is not None
@@ -1721,6 +1737,9 @@ def run_forensics_benchmark(
         sweep_clips = [detector_bundle["video_meta"][v["video_id"]] for v in detector_bundle["clean_video_predictions"]]
         if bitrate_max_clips is not None:
             sweep_clips = sweep_clips[:bitrate_max_clips]
+        bitrate_path = bench_root / "bitrate_results.json"
+        if resume and not bitrate_path.is_file() and (bench_root / "m4_bitrate_results.json").is_file():
+            bitrate_path = bench_root / "m4_bitrate_results.json"
         print(f"Running H.264 bitrate sweep on {len(sweep_clips)} matched clips...")
         bitrate_summary = run_bitrate_sweep(
             sweep_clips,
@@ -1730,7 +1749,7 @@ def run_forensics_benchmark(
             video_to_fold=detector_bundle["video_to_fold"],
             landmark_cache_dir=str(bench_root / "landmarks"),
             roi_cache_dir=None,
-            results_path=str(bench_root / "bitrate_results.json"),
+            results_path=str(bitrate_path),
             max_seconds=20.0,
             window_sec=10.0,
             step_sec=5.0,
@@ -1744,7 +1763,15 @@ def run_forensics_benchmark(
     window_path = bench_root / "window_results.json"
     window_summary = {}
     if run_window:
-        cached_window = _load_cached_stage_json(window_path, "Window Duration Sweep") if resume else None
+        cached_window = (
+            _load_cached_stage_json(
+                window_path,
+                "Window Duration Sweep",
+                fallback_path=bench_root / "m4_window_results.json",
+            )
+            if resume
+            else None
+        )
         window_summary = (
             cached_window
             if cached_window is not None
@@ -1764,7 +1791,15 @@ def run_forensics_benchmark(
     ubfc_path = bench_root / "ubfc_results.json"
     ubfc_summary = {}
     if run_ubfc and ubfc_root is not None:
-        cached_ubfc = _load_cached_stage_json(ubfc_path, "UBFC") if resume else None
+        cached_ubfc = (
+            _load_cached_stage_json(
+                ubfc_path,
+                "UBFC",
+                fallback_path=bench_root / "m4_ubfc_results.json",
+            )
+            if resume
+            else None
+        )
         ubfc_summary = (
             cached_ubfc
             if cached_ubfc is not None

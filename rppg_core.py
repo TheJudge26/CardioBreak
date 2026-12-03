@@ -309,40 +309,50 @@ def estimate_bpm_fft(pulse: np.ndarray, fs: float = 30.0) -> float:
 # ============================================================
 
 
+def ensure_face_landmarker_model(
+    model_path: str | Path,
+    auto_download: bool = False,
+) -> Path:
+    """Validate Face Landmarker task path and download official float16 model if allowed."""
+    if not model_path:
+        raise ValueError("Model path must be provided")
+
+    resolved = Path(model_path)
+    if resolved.is_file():
+        return resolved
+    if not auto_download:
+        raise FileNotFoundError(f"Face Landmarker model not found: {resolved}")
+
+    model_url = (
+        "https://storage.googleapis.com/mediapipe-models/"
+        "face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+    )
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = resolved.with_suffix(".tmp")
+    print(f"Downloading Face Landmarker model to {resolved}...")
+    try:
+        from urllib.request import urlretrieve
+
+        urlretrieve(model_url, tmp_path)
+        if not tmp_path.is_file() or tmp_path.stat().st_size == 0:
+            raise RuntimeError("Downloaded model file is empty")
+        tmp_path.replace(resolved)
+    except Exception as exc:
+        if tmp_path.exists():
+            tmp_path.unlink()
+        raise RuntimeError(
+            f"Could not download the Face Landmarker model to {resolved}"
+        ) from exc
+    return resolved
+
+
 def create_face_landmarker(
     model_path: str,
     auto_download: bool = False,
     min_detection_confidence: float = 0.5,
 ):
     """Initialize MediaPipe FaceLandmarker in VIDEO mode (auto-downloading if allowed)."""
-    if not model_path:
-        raise ValueError("Model path must be provided")
-
-    resolved = Path(model_path)
-    if not resolved.is_file():
-        if not auto_download:
-            raise FileNotFoundError(f"Face Landmarker model not found: {resolved}")
-
-        model_url = (
-            "https://storage.googleapis.com/mediapipe-models/"
-            "face_landmarker/face_landmarker/float16/1/face_landmarker.task"
-        )
-        resolved.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = resolved.with_suffix(".tmp")
-        print(f"Downloading Face Landmarker model to {resolved}...")
-        try:
-            from urllib.request import urlretrieve
-
-            urlretrieve(model_url, tmp_path)
-            if not tmp_path.is_file() or tmp_path.stat().st_size == 0:
-                raise RuntimeError("Downloaded model file is empty")
-            tmp_path.replace(resolved)
-        except Exception as exc:
-            if tmp_path.exists():
-                tmp_path.unlink()
-            raise RuntimeError(
-                f"Could not download the Face Landmarker model to {resolved}"
-            ) from exc
+    resolved = ensure_face_landmarker_model(model_path, auto_download=auto_download)
 
     import mediapipe as mp
 
