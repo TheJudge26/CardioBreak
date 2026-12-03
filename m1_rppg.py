@@ -1907,7 +1907,7 @@ def extract_multi_roi_rgb_signals(
             last_timestamp_ms = timestamp_ms
             frame_index += 1
 
-            rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            rgb_frame = np.ascontiguousarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
             mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
             result = landmarker.detect_for_video(mp_image, timestamp_ms)
 
