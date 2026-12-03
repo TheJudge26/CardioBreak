@@ -30,5 +30,5 @@ data/faceforensics_c23/
 ### Dual-Identity Connected Component Splitting
 Remember: Every manipulated video connects a `source_id` and a `target_id`.
 To prevent data leakage across folds, clips are partitioned such that entire connected components
-of identities are assigned to either train or test folds (via `cardiobreak.detector.graph_split`).
+of identities are assigned to either train or test folds (via `deepfake_detector.split_by_connected_identities`).
 UBFC-rPPG is strictly NOT mixed into this detection experiment to avoid domain shift confounds.

@@ -17,7 +17,7 @@ import time
 import cv2
 import numpy as np
 
-from m1_rppg import (
+from rppg_core import (
     _extract_roi_rgb_means,
     create_face_landmarker,
     estimate_bpm_fft,
@@ -205,7 +205,7 @@ def annotate_demo_frame(
 
     cv2.putText(canvas, headline, (24, 46), cv2.FONT_HERSHEY_SIMPLEX, 0.85, color, 2, cv2.LINE_AA)
     snr_str = f" | SNR: {snr_db:+.1f} dB" if snr_db is not None else ""
-    sub = f"FPS: {fps:.1f}{snr_str}  (Press 'q' to quit)"
+    sub = f"FPS: {fps:.1f}{snr_str}  (Press 'q' / [X] to quit)"
     cv2.putText(canvas, sub, (24, 82), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (210, 215, 220), 1, cv2.LINE_AA)
 
     tail = tracker_state.get("pulse_tail")
@@ -222,6 +222,20 @@ def annotate_demo_frame(
         cv2.polylines(canvas, [pts], isClosed=False, color=(70, 235, 130), thickness=2, lineType=cv2.LINE_AA)
 
     return canvas
+
+
+DEMO_WINDOW_NAME = "CardioBreak Live rPPG"
+
+
+def _check_window_state(window_name: str, seen_visible: bool) -> tuple[bool, bool]:
+    """Track window visibility and detect user clicks on the window [X] close button."""
+    try:
+        visible = cv2.getWindowProperty(window_name, cv2.WND_PROP_VISIBLE)
+    except cv2.error:
+        return seen_visible, seen_visible
+    if visible >= 1.0:
+        return True, False
+    return seen_visible, seen_visible
 
 
 def run_webcam_demo(
@@ -246,13 +260,17 @@ def run_webcam_demo(
     start_time = time.monotonic()
     last_ts_ms = -1
     frame_idx = 0
+    window_seen_visible = False
     file_fps = float(cap.get(cv2.CAP_PROP_FPS)) if video_path is not None else 0.0
 
     try:
         landmarker = create_face_landmarker(
             model_path, auto_download=True, min_detection_confidence=0.35
         )
-        print(f"CardioBreak live rPPG demo running ({method.upper()}). Press 'q' or ESC to quit.")
+        print(
+            f"CardioBreak live rPPG demo running ({method.upper()}). "
+            "Press 'q', ESC, or click [X] to quit."
+        )
         while True:
             ret, bgr = cap.read()
             if not ret:
@@ -300,16 +318,32 @@ def run_webcam_demo(
             display = annotate_demo_frame(
                 bgr, smoothed, state, method=tracker.method, min_seconds=tracker.min_seconds
             )
-            cv2.imshow("CardioBreak Live rPPG", display)
+            if window_seen_visible:
+                window_seen_visible, should_exit = _check_window_state(
+                    DEMO_WINDOW_NAME, window_seen_visible
+                )
+                if should_exit:
+                    break
+
+            cv2.imshow(DEMO_WINDOW_NAME, display)
 
             key = cv2.waitKey(1) & 0xFF
-            if key in (ord("q"), 27):
+            if key in (ord("q"), ord("Q"), 27):
                 break
+
+            window_seen_visible, should_exit = _check_window_state(
+                DEMO_WINDOW_NAME, window_seen_visible
+            )
+            if should_exit:
+                break
+    except KeyboardInterrupt:
+        pass
     finally:
         if landmarker is not None:
             landmarker.close()
         cap.release()
         cv2.destroyAllWindows()
+        cv2.waitKey(1)
 
 
 def _parse_args() -> argparse.Namespace:

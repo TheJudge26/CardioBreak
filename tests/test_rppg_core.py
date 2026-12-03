@@ -1,47 +1,33 @@
-"""
-Fail-Safe and Signal Processing Tests for CardioBreak Milestone 1 (rPPG).
+"""Unit and signal-processing tests for core rPPG extraction (rppg_core.py)."""
 
-Run from this directory:
-    python failsafe_tests.py
+from __future__ import annotations
 
-The suite uses unittest assertions so a failed check produces a non-zero
-exit status. Synthetic tests validate code behavior; they do not replace
-evaluation on real UBFC-rPPG videos.
-"""
-
-import unittest
 from pathlib import Path
-from unittest.mock import patch
-from contextlib import redirect_stdout
-import io
+import sys
 import tempfile
+import unittest
+from unittest.mock import patch
+
 import numpy as np
+from scipy import signal
 
-from signal_quality_tests import (
-    test_rgb_signal_shapes,
-    test_rgb_signal_correlation,
-    test_rgb_frame_variation,
-    test_missing_rgb_frames,
-    test_missing_rgb_gaps,
-    test_landmark_smoothing,
-)
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-from m1_rppg import (
-    validate_rgb_traces,
-    filter_rppg,
-    extract_green,
-    extract_chrom,
-    extract_pos,
+from rppg_core import (
+    calculate_timestamp,
+    create_face_landmarker,
     estimate_bpm_fft,
+    evaluate_hr_methods,
+    evaluate_ubfc_clip,
+    extract_chrom,
+    extract_green,
+    extract_pos,
+    filter_rppg,
     interpolate_missing_rgb,
     load_ubfc_ground_truth,
-    test_fft_known_heart_rates,
-    test_bandpass_filter,
-    test_interpolation_signal_effect,
-    evaluate_hr_methods,
-    run_m1,
-    create_face_landmarker,
-    calculate_timestamp,
+    validate_rgb_traces,
 )
 
 FS = 30.0
@@ -294,13 +280,27 @@ class TestInterpolation(unittest.TestCase):
 class TestSyntheticSignalAccuracy(unittest.TestCase):
 
     def test_fft_known_heart_rates(self):
-        # The production helper includes explicit assertions for all 8 BPMs.
-        test_fft_known_heart_rates()
+        t = np.arange(int(FS * 15.0), dtype=np.float64) / FS
+        for expected_bpm in (48, 60, 72, 84, 96, 114, 138, 165):
+            pulse = np.sin(2.0 * np.pi * (expected_bpm / 60.0) * t)
+            estimated = estimate_bpm_fft(pulse, FS)
+            with self.subTest(expected_bpm=expected_bpm):
+                self.assertLessEqual(abs(estimated - expected_bpm), 1.0)
 
     def test_filter_frequency_response(self):
-        # The production helper compares measured response to theoretical
-        # forward-backward Butterworth response at four test frequencies.
-        test_bandpass_filter()
+        t = np.arange(int(FS * 30.0), dtype=np.float64) / FS
+        sos = signal.butter(2, [0.7, 3.0], btype="bandpass", fs=FS, output="sos")
+        trim = int(FS * 3)
+        for freq_hz in (0.25, 1.0, 2.0, 5.0):
+            sine = np.sin(2.0 * np.pi * freq_hz * t)
+            filtered = filter_rppg(sine, FS, low_hz=0.7, high_hz=3.0)
+            measured_gain = np.sqrt(np.mean(filtered[trim:-trim] ** 2)) / np.sqrt(
+                np.mean(sine[trim:-trim] ** 2)
+            )
+            _, h = signal.sosfreqz(sos, worN=[freq_hz], fs=FS)
+            theoretical_gain = float(np.abs(h[0]) ** 2)
+            with self.subTest(freq_hz=freq_hz):
+                self.assertAlmostEqual(measured_gain, theoretical_gain, delta=0.05)
 
     def test_synthetic_rgb_pipeline_preserves_signal_length(self):
         rgb = make_rgb_trace(duration=20.0, bpm=72.0, noise=0.01)
@@ -316,16 +316,24 @@ class TestSyntheticSignalAccuracy(unittest.TestCase):
                 self.assertEqual(len(pulse), len(rgb))
                 self.assertTrue(np.all(np.isfinite(pulse)))
 
-
-
     def test_interpolation_effect_preserves_synthetic_pulse_estimate(self):
-        rgb = make_rgb_trace(duration=20.0, bpm=72.0, noise=0.01)
-        metrics = test_interpolation_signal_effect(rgb, FS)
+        rgb_clean = make_rgb_trace(duration=20.0, bpm=72.0, noise=0.01)
+        rgb_gapped = rgb_clean.copy()
+        rgb_gapped[150:153] = np.nan
+        rgb_interp = interpolate_missing_rgb(rgb_gapped, max_gap=5)
 
-        self.assertEqual(set(metrics), {"Green", "CHROM", "POS"})
-        for method_metrics in metrics.values():
-            self.assertLessEqual(method_metrics["bpm_difference"], 5.0)
-            self.assertTrue(np.isfinite(method_metrics["correlation"]))
+        for name, extractor in (
+            ("Green", extract_green),
+            ("CHROM", extract_chrom),
+            ("POS", extract_pos),
+        ):
+            pulse_clean = extractor(rgb_clean, FS)
+            pulse_interp = extractor(rgb_interp, FS)
+            bpm_diff = abs(estimate_bpm_fft(pulse_interp, FS) - estimate_bpm_fft(pulse_clean, FS))
+            corr = float(np.corrcoef(pulse_clean, pulse_interp)[0, 1])
+            with self.subTest(method=name):
+                self.assertLessEqual(bpm_diff, 1.5)
+                self.assertGreaterEqual(corr, 0.99)
 
     def test_hr_evaluation_returns_metrics_for_all_methods(self):
         duration = 60.0
@@ -428,58 +436,9 @@ class TestSyntheticSignalAccuracy(unittest.TestCase):
 
 
 
-class TestSignalQualityDiagnostics(unittest.TestCase):
-
-    def setUp(self):
-        t = np.arange(20, dtype=np.float64)
-        self.raw = np.column_stack((
-            100 + t,
-            120 + 2 * t,
-            90 + 0.5 * t
-        ))
-        self.smoothed = self.raw * 0.98 + 1.0
-
-    def test_rgb_shape_diagnostic(self):
-        self.assertEqual(
-            test_rgb_signal_shapes(self.raw, self.smoothed),
-            self.raw.shape
-        )
-
-    def test_rgb_correlation_diagnostic(self):
-        result = test_rgb_signal_correlation(self.raw, self.smoothed)
-        self.assertEqual(set(result), {"Red", "Green", "Blue"})
-        self.assertTrue(all(value > 0.99 for value in result.values()))
-
-    def test_rgb_variation_diagnostic(self):
-        result = test_rgb_frame_variation(self.raw, self.smoothed)
-        self.assertEqual(set(result), {"Red", "Green", "Blue"})
-        self.assertTrue(all(
-            np.isfinite(value["reduction_percent"])
-            for value in result.values()
-        ))
-
-    def test_missing_frame_and_gap_diagnostics(self):
-        rgb = self.raw.copy()
-        rgb[5:7] = np.nan
-        frame_result = test_missing_rgb_frames(rgb)
-        gap_result = test_missing_rgb_gaps(rgb)
-
-        self.assertEqual(frame_result["missing_frames"], 2)
-        self.assertEqual(gap_result, [(5, 6)])
-
-    def test_landmark_smoothing_diagnostic(self):
-        result = test_landmark_smoothing(
-            [1.0, 2.0, 3.0],
-            [0.5, 1.0, 1.5]
-        )
-        self.assertAlmostEqual(result["reduction_percent"], 50.0)
-
-
-
-
 class TestPipelineIntegration(unittest.TestCase):
 
-    def test_run_m1_orchestration_with_synthetic_video_signals(self):
+    def test_evaluate_ubfc_clip_with_synthetic_video_signals(self):
         rgb = make_rgb_trace(duration=84.0, bpm=72.0, noise=0.01)
         raw_rgb = rgb.copy()
         smoothed_rgb = rgb.copy()
@@ -510,7 +469,7 @@ class TestPipelineIntegration(unittest.TestCase):
 
         try:
             with patch(
-                "m1_rppg.get_video_rgb_signals",
+                "rppg_core.get_video_rgb_signals",
                 return_value=(
                     raw_rgb,
                     smoothed_rgb,
@@ -519,14 +478,11 @@ class TestPipelineIntegration(unittest.TestCase):
                     FS
                 )
             ):
-                with redirect_stdout(io.StringIO()):
-                    metrics = run_m1(
-                        "synthetic_video.avi",
-                        "synthetic_model.task",
-                        ground_truth_path,
-                        run_quality_diagnostics=True,
-                        show_ground_truth_plot=False
-                    )
+                metrics = evaluate_ubfc_clip(
+                    "synthetic_video.avi",
+                    "synthetic_model.task",
+                    ground_truth_path,
+                )
         finally:
             Path(ground_truth_path).unlink(missing_ok=True)
 

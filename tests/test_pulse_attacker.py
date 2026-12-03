@@ -1,4 +1,4 @@
-"""Unit and integration tests for Milestone 3 (m3_attack.py)."""
+"""Unit and integration tests for adversarial pulse attacker (pulse_attacker.py)."""
 
 from __future__ import annotations
 
@@ -15,16 +15,19 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from m1_rppg import (
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from rppg_core import (
     estimate_bpm_fft,
     extract_chrom,
     extract_multi_roi_rgb_signals,
     filter_rppg,
 )
-from m2_tests import _synthesize_roi_pulse_video, build_mock_face_landmarks
-from m3_attack import (
-    DEFAULT_HEMOGLOBIN_WEIGHTS,
-    M3_ROI_PATCHES,
+from tests.test_deepfake_detector import _synthesize_roi_pulse_video, build_mock_face_landmarks
+from pulse_attacker import (
+    SKIN_ROI_PATCHES,
     _extract_rois_from_video_with_coords,
     apply_tpdf_dithering,
     build_feathered_skin_alpha_maps,
@@ -33,7 +36,7 @@ from m3_attack import (
     generate_variant_c,
     inject_pulse_into_video,
     inject_variants_into_video,
-    run_m3,
+    run_pulse_attack,
 )
 
 
@@ -74,11 +77,11 @@ class TestTpdfDitheringAndVariants(unittest.TestCase):
 
         sig_a = generate_variant_a(dur, fs=fs, bpm=72.0, amplitude=1.2)
         sig_b = generate_variant_b(dur, fs=fs, bpm=72.0, amplitude=1.2, seed=42)
-        sigs_c = generate_variant_c(dur, roi_names=M3_ROI_PATCHES, fs=fs, bpm=72.0, amplitude=1.2, seed=42)
+        sigs_c = generate_variant_c(dur, roi_names=SKIN_ROI_PATCHES, fs=fs, bpm=72.0, amplitude=1.2, seed=42)
 
         self.assertEqual(len(sig_a), int(round(dur * fs)))
         self.assertEqual(len(sig_b), len(sig_a))
-        self.assertEqual(set(sigs_c), set(M3_ROI_PATCHES))
+        self.assertEqual(set(sigs_c), set(SKIN_ROI_PATCHES))
 
         bpm_a = estimate_bpm_fft(filter_rppg(sig_a, fs=fs), fs=fs)
         bpm_b = estimate_bpm_fft(filter_rppg(sig_b, fs=fs), fs=fs)
@@ -116,7 +119,7 @@ class TestSkinAlphaMatteAndLosslessExport(unittest.TestCase):
         self.assertLess(skin[int(0.42 * h), int(0.385 * w)], 0.01)
         self.assertLess(skin[int(0.73 * h), int(0.50 * w)], 0.01)
 
-        patch_sum = sum(maps[p] for p in M3_ROI_PATCHES)
+        patch_sum = sum(maps[p] for p in SKIN_ROI_PATCHES)
         np.testing.assert_allclose(patch_sum, skin, atol=1e-4)
 
     def test_ffv1_and_png_lossless_injection_on_synthetic_video(self):
@@ -156,7 +159,7 @@ class TestSkinAlphaMatteAndLosslessExport(unittest.TestCase):
 
             with (
                 patch.dict(sys.modules, {"mediapipe": fake_mp}),
-                patch("m3_attack.create_face_landmarker", return_value=FakeLandmarker()),
+                patch("pulse_attacker.create_face_landmarker", return_value=FakeLandmarker()),
             ):
                 info = inject_pulse_into_video(
                     str(in_avi),
@@ -256,7 +259,7 @@ class TestSkinAlphaMatteAndLosslessExport(unittest.TestCase):
             tracked_coords = [np.zeros((1, 2))]  # Pre-populated to verify clear() behavior
             with (
                 patch.dict(sys.modules, {"mediapipe": fake_mp}),
-                patch("m3_attack.create_face_landmarker", return_value=FakeLandmarkerWithDropout()),
+                patch("pulse_attacker.create_face_landmarker", return_value=FakeLandmarkerWithDropout()),
             ):
                 inject_variants_into_video(
                     str(in_avi),
@@ -278,7 +281,7 @@ class TestSkinAlphaMatteAndLosslessExport(unittest.TestCase):
 
             with (
                 patch.dict(sys.modules, {"mediapipe": fake_mp}),
-                patch("m1_rppg.create_face_landmarker", return_value=FakeLandmarkerWithDropout()),
+                patch("rppg_core.create_face_landmarker", return_value=FakeLandmarkerWithDropout()),
             ):
                 base_rois = extract_multi_roi_rgb_signals(
                     str(out_mkv),
@@ -329,9 +332,9 @@ class TestSkinAlphaMatteAndLosslessExport(unittest.TestCase):
                 )
 
 
-class TestM3AttackEvaluationPipeline(unittest.TestCase):
+class TestPulseAttackEvaluationPipeline(unittest.TestCase):
 
-    def test_run_m3_quantifies_bypass_and_auc_drop(self):
+    def test_run_pulse_attack_quantifies_bypass_and_auc_drop(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             dfd_dir = root / "dfd_dataset"
@@ -384,38 +387,38 @@ class TestM3AttackEvaluationPipeline(unittest.TestCase):
                     out[v] = {"output_path": str(p), "mean_psnr_db": 46.5}
                 return out
 
-            results_file = root / "m3_results.json"
+            results_file = root / "attack_results.json"
             with (
-                patch("m3_attack.get_multi_roi_video_signals", side_effect=fake_get_rois),
-                patch("m3_attack.inject_variants_into_video", side_effect=fake_inject_variants),
+                patch("pulse_attacker.get_multi_roi_video_signals", side_effect=fake_get_rois),
+                patch("pulse_attacker.inject_variants_into_video", side_effect=fake_inject_variants),
                 redirect_stdout(io.StringIO()),
             ):
-                run_m3(
+                run_pulse_attack(
                     dataset_root=str(dfd_dir),
                     model_path=str(root / "dummy.task"),
-                    m2_cache_dir=str(root / "m2_cache"),
-                    m3_output_dir=str(root / "injected"),
-                    m3_cache_dir=str(root / "m3_cache"),
+                    detector_cache_dir=str(root / "roi_cache"),
+                    injected_output_dir=str(root / "injected"),
+                    attack_cache_dir=str(root / "attack_cache"),
                     results_path=str(results_file),
                     variants=("variant_a", "variant_b", "variant_c"),
                     max_clips=2,
-                    m2_max_pairs=12,
+                    detector_max_pairs=12,
                     n_splits=5,
                     keep_sample_videos=1,
                     purge_after_eval=True,
                     resume=True,
                     seed=42,
                 )
-                summary = run_m3(
+                summary = run_pulse_attack(
                     dataset_root=str(dfd_dir),
                     model_path=str(root / "dummy.task"),
-                    m2_cache_dir=str(root / "m2_cache"),
-                    m3_output_dir=str(root / "injected"),
-                    m3_cache_dir=str(root / "m3_cache"),
+                    detector_cache_dir=str(root / "roi_cache"),
+                    injected_output_dir=str(root / "injected"),
+                    attack_cache_dir=str(root / "attack_cache"),
                     results_path=str(results_file),
                     variants=("variant_a", "variant_b", "variant_c"),
                     max_clips=4,
-                    m2_max_pairs=12,
+                    detector_max_pairs=12,
                     n_splits=5,
                     keep_sample_videos=1,
                     purge_after_eval=True,

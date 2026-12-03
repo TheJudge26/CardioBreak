@@ -10,19 +10,19 @@ A Risk-Ordered Build -> Break -> Evaluate framework grounded in Szeliski's *Comp
 
 ```text
 CardioBreak/
-├── m1_rppg.py            # Milestone 1: Green, CHROM, POS rPPG extractors & UBFC evaluation
-├── m2_detector.py        # Milestone 2: Identity-disjoint DFD/FF++ coherence + pivot detector
-├── m3_attack.py          # Milestone 3: Lossless TPDF sub-LSB synthetic pulse injector (Variants A/B/C)
-├── m4_eval.py            # Milestone 4: Corneal study, H.264/window sweeps, 1,000-iter CIs & plots
-├── demo.py               # Live webcam / video rPPG BPM extractor (RealtimeRPPGTracker)
-├── failsafe_tests.py     # Milestone 1 validation & pipeline tests (48 tests)
-├── m2_tests.py           # Milestone 2 unit & integration tests (15 tests)
-├── m3_tests.py           # Milestone 3 TPDF, FFV1, skin matte & OOF attack tests (7 tests)
-├── m4_tests.py           # Milestone 4 corneal, bitrate, bootstrap & demo tests (9 tests)
-├── signal_quality_tests.py # Optional M1 diagnostic helpers
+├── rppg_core.py            # Core rPPG (Green, CHROM, POS), facial ROI masking & UBFC clip eval
+├── deepfake_detector.py    # Identity-disjoint DFD/FF++ coherence & multi-band spectral detector
+├── pulse_attacker.py       # Lossless FFV1 + TPDF sub-LSB adversarial pulse injector (Variants A/B/C)
+├── forensics_benchmark.py  # Corneal study, H.264/window sweeps, 1,000-iter CIs & publication plots
+├── webcam_demo.py          # Live webcam / video rPPG BPM extractor (RealtimeRPPGTracker)
+├── tests/
+│   ├── __init__.py
+│   ├── test_rppg_core.py            # Core rPPG validation & signal-processing tests (43 tests)
+│   ├── test_deepfake_detector.py    # Deepfake detector unit & integration tests (15 tests)
+│   ├── test_pulse_attacker.py       # Adversarial TPDF, FFV1 & OOF attack tests (7 tests)
+│   └── test_forensics_benchmark.py  # Benchmark, corneal, bitrate & demo tests (10 tests)
 ├── requirements.txt      # Python dependencies
-├── REPORT.md             # Complete experimental report & Szeliski mapping
-└── TODO.md               # Risk-ordered milestone checklist
+└── REPORT.md             # Complete experimental report & Szeliski mapping
 ```
 
 ---
@@ -44,24 +44,21 @@ See [REPORT.md](REPORT.md) for per-subject UBFC metrics, ablation progression, b
 
 ## Setup & Usage
 
-> **Python Note:** `mediapipe>=0.10.30` wheels target Python `3.9–3.12` (tested on Google Colab and Linux/Windows environments). Offline unit tests mock MediaPipe landmarker calls so the full 79-test verification suite runs even on Python `3.14` without MediaPipe installed.
+> **Python Note:** `mediapipe>=0.10.30` wheels target Python `3.9–3.12` (tested on Google Colab and Linux/Windows environments). Offline unit tests mock MediaPipe landmarker calls so the full 75-test verification suite runs even on Python `3.14` without MediaPipe installed.
 
 ```bash
 # Install dependencies
 pip install -r requirements.txt
 
-# Run all offline test suites (79 tests total)
-python failsafe_tests.py
-python m2_tests.py
-python -W error::ResourceWarning m3_tests.py
-python -W error::ResourceWarning m4_tests.py
+# Run all offline test suites (75 tests total)
+python -W error::ResourceWarning -m unittest discover -s tests -v
 
-# Run milestone scripts (requires datasets & face_landmarker.task)
-python m1_rppg.py
-python m2_detector.py
-python m3_attack.py
-python m4_eval.py
+# Run pipeline modules (requires datasets & models/face_landmarker.task)
+python rppg_core.py
+python deepfake_detector.py
+python pulse_attacker.py
+python forensics_benchmark.py
 
 # Live webcam heart-rate demo (or pass --video path/to/clip.mp4)
-python demo.py --method pos
+python webcam_demo.py --method pos
 ```

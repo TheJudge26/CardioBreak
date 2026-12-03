@@ -17,4 +17,4 @@ The `ground_truth.txt` contains synchronized pulse oximeter readings:
 - Line 2: Ground-truth Heart Rate (BPM)
 - Line 3: Timestamp (seconds)
 
-See `scripts/run_m1_rppg_validation.py` for running the validation pipeline.
+See `rppg_core.py` (`evaluate_ubfc_clip`) and `forensics_benchmark.py` (`evaluate_ubfc_dataset`) to run the validation pipeline.

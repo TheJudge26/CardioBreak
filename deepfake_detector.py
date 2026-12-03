@@ -1,11 +1,11 @@
-"""Milestone 2: Matched Baseline Deepfake Detector (DFD / FaceForensics++ c23).
+"""rPPG-Based Deepfake Detector (DFD / FaceForensics++ c23).
 
 Implements:
 - Dataset discovery, identity parsing, and matched real/fake pair selection
 - Connected-component dual-identity graph partitioning (zero identity leakage)
 - Multi-ROI (forehead, left cheek, right cheek) RGB caching & broadband POS extraction
 - Pairwise Welch Magnitude-Squared Coherence features (cardiac + residual bands)
-- Pivot spectral features (log-PSD ratio, spectral entropy, PAPR, ROI BPM disagreement)
+- Multi-band pivot spectral features (log-PSD ratio, spectral entropy, PAPR, ROI BPM disagreement)
 - Scaled Logistic Regression & SVM classifiers with video-level majority voting
 - Go/No-Go gate verification: video-level ROC-AUC >= 0.65
 """
@@ -36,10 +36,9 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 
-from m1_rppg import (
+from rppg_core import (
     extract_chrom,
     extract_multi_roi_rgb_signals,
-    filter_rppg,
 )
 
 
@@ -54,7 +53,7 @@ CARDIAC_BAND_HZ = (0.7, 3.0)
 RESIDUAL_BAND_LOW_HZ = 3.0
 RESIDUAL_BAND_HIGH_HZ = 14.0
 ROC_AUC_GATE = 0.65
-M2_CACHE_VERSION = 2
+ROI_CACHE_VERSION = 2
 
 VIDEO_EXTENSIONS = {".mp4", ".avi", ".mkv", ".mov"}
 DFD_MANIPULATED_RE = re.compile(
@@ -564,7 +563,7 @@ def build_matched_dfd_pairs(
 def get_multi_roi_cache_path(
     video_path: str | Path,
     model_path: str | Path,
-    cache_dir: str | Path = "cache/m2_roi_signals",
+    cache_dir: str | Path = "cache/roi_signals",
     target_height: int | None = 720,
     max_seconds: float | None = 20.0,
 ) -> Path:
@@ -575,7 +574,7 @@ def get_multi_roi_cache_path(
     m_stat = m_path.stat()
     raw_key = (
         f"{v_path.name}|{v_stat.st_size}|{m_stat.st_size}|"
-        f"{target_height}|sec={max_seconds}|v{M2_CACHE_VERSION}"
+        f"{target_height}|sec={max_seconds}|v{ROI_CACHE_VERSION}"
     )
     digest = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:16]
     return Path(cache_dir) / f"{v_path.stem}_{digest}.npz"
@@ -588,7 +587,7 @@ def load_multi_roi_cache(cache_path: Path, video_size: int) -> dict | None:
     try:
         with np.load(cache_path, allow_pickle=False) as cached:
             if (
-                int(cached["cache_version"].item()) == M2_CACHE_VERSION
+                int(cached["cache_version"].item()) == ROI_CACHE_VERSION
                 and int(cached["video_size"].item()) == video_size
             ):
                 return {
@@ -605,13 +604,13 @@ def load_multi_roi_cache(cache_path: Path, video_size: int) -> dict | None:
 
 
 def save_multi_roi_cache(cache_path: Path, video_size: int, extracted: dict) -> None:
-    """Atomically persist multi-ROI RGB signals using the shared M2 cache schema."""
+    """Atomically persist multi-ROI RGB signals using the shared ROI cache schema."""
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = cache_path.with_name(f"{cache_path.stem}.tmp.npz")
     try:
         np.savez(
             tmp_path,
-            cache_version=M2_CACHE_VERSION,
+            cache_version=ROI_CACHE_VERSION,
             video_size=video_size,
             forehead=extracted["forehead"],
             left_cheek=extracted["left_cheek"],
@@ -628,7 +627,7 @@ def save_multi_roi_cache(cache_path: Path, video_size: int, extracted: dict) -> 
 def get_multi_roi_video_signals(
     video_path: str | Path,
     model_path: str | Path,
-    cache_dir: str | Path = "cache/m2_roi_signals",
+    cache_dir: str | Path = "cache/roi_signals",
     max_seconds: float | None = 20.0,
     target_height: int | None = 720,
 ) -> dict:
@@ -1223,15 +1222,15 @@ def train_and_evaluate_detector(
 
 
 # ============================================================
-# END-TO-END MILESTONE 2 RUNNER
+# END-TO-END DEEPFAKE DETECTOR RUNNER
 # ============================================================
 
 
-def run_m2(
+def run_deepfake_detector(
     dataset_root: str = "data/faceforensics_c23",
     model_path: str = "models/face_landmarker.task",
-    cache_dir: str = "cache/m2_roi_signals",
-    results_path: str = "cache/m2_results.json",
+    cache_dir: str = "cache/roi_signals",
+    results_path: str = "cache/detector_results.json",
     max_pairs: int | None = 100,
     max_seconds: float | None = 20.0,
     window_sec: float = 10.0,
@@ -1240,8 +1239,8 @@ def run_m2(
     target_height: int | None = 720,
     seed: int = 42,
 ) -> dict:
-    """Run Milestone 2 end-to-end on compressed real vs. fake matched videos."""
-    print("Running Milestone 2...")
+    """Run the rPPG deepfake detector end-to-end on compressed real vs. fake matched videos."""
+    print("Running Deepfake Detector evaluation...")
     clips = discover_dfd_dataset(dataset_root)
     selected_videos, subset_stats = build_matched_dfd_pairs(
         clips, max_pairs=max_pairs, n_splits=n_splits, seed=seed
@@ -1386,10 +1385,10 @@ def run_m2(
         out_path = Path(results_path)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
-        print(f"Saved Milestone 2 results to {out_path}")
+        print(f"Saved Deepfake Detector results to {out_path}")
 
     return summary
 
 
 if __name__ == "__main__":
-    run_m2()
+    run_deepfake_detector()

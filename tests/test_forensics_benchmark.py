@@ -1,4 +1,4 @@
-"""Unit and integration tests for Milestone 4 (m4_eval.py) and live demo (demo.py)."""
+"""Unit and integration tests for forensics_benchmark.py and webcam_demo.py."""
 
 from __future__ import annotations
 
@@ -15,17 +15,20 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from demo import RealtimeRPPGTracker, annotate_demo_frame, run_webcam_demo
-from m2_tests import build_mock_face_landmarks
-from m4_eval import (
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from webcam_demo import RealtimeRPPGTracker, annotate_demo_frame, run_webcam_demo
+from tests.test_deepfake_detector import build_mock_face_landmarks
+from forensics_benchmark import (
     bootstrap_ci,
     bootstrap_subject_metric,
     compute_corneal_iou_ncc,
     compute_eye_aspect_ratio,
     compute_saved_milestone_bootstraps,
     evaluate_ubfc_dataset,
-    extract_eye_crop,
-    generate_m4_plots,
+    generate_benchmark_plots,
     load_ubfc_dataset2_ground_truth,
     reencode_h264_bitrate,
     run_bitrate_sweep,
@@ -223,7 +226,7 @@ class TestCornealSpecularReflection(unittest.TestCase):
             out_json = root / "corneal.json"
             with (
                 patch.dict(sys.modules, {"mediapipe": fake_mp}),
-                patch("m4_eval.create_face_landmarker", side_effect=lambda *a, **kw: BlinkAwareLandmarker()),
+                patch("forensics_benchmark.create_face_landmarker", side_effect=lambda *a, **kw: BlinkAwareLandmarker()),
                 redirect_stdout(io.StringIO()),
             ):
                 res = run_corneal_study(
@@ -287,7 +290,7 @@ class TestBitrateWindowAndPlots(unittest.TestCase):
 
             with (
                 patch.dict(sys.modules, {"mediapipe": fake_mp}),
-                patch("m4_eval.create_face_landmarker", return_value=StaticLandmarker()),
+                patch("forensics_benchmark.create_face_landmarker", return_value=StaticLandmarker()),
             ):
                 coords_1, fps_1 = track_video_landmarks(
                     in_avi, model_path, cache_dir=str(root / "lm_cache"), max_seconds=1.0, target_height=240
@@ -357,7 +360,7 @@ class TestBitrateWindowAndPlots(unittest.TestCase):
                     "coherence_plus_pivot_logreg": {"video_roc_auc": 0.6685},
                 }
             }
-            figs = generate_m4_plots(synthetic_summary, figures_dir=root / "figs", m2_results=m2_mock)
+            figs = generate_benchmark_plots(synthetic_summary, figures_dir=root / "figs", detector_results=m2_mock)
             self.assertEqual(len(figs), 5)
             for p_str in figs.values():
                 self.assertGreater(Path(p_str).stat().st_size, 1000)
@@ -415,7 +418,7 @@ class TestBitrateWindowAndPlots(unittest.TestCase):
             res_json = root / "bitrate_res.json"
             with (
                 patch.dict(sys.modules, {"mediapipe": fake_mp}),
-                patch("m4_eval.create_face_landmarker", side_effect=lambda *a, **kw: StaticLandmarker()),
+                patch("forensics_benchmark.create_face_landmarker", side_effect=lambda *a, **kw: StaticLandmarker()),
                 redirect_stdout(io.StringIO()),
             ):
                 sweep = run_bitrate_sweep(
@@ -484,8 +487,8 @@ class TestBitrateWindowAndPlots(unittest.TestCase):
                 res = evaluate_ubfc_dataset(
                     ubfc_root=str(ubfc_dir),
                     model_path=str(root / "dummy.task"),
-                    cache_dir=str(root / "m4_ubfc_cache"),
-                    m1_cache_dir=str(m1_cache),
+                    cache_dir=str(root / "ubfc_cache"),
+                    rgb_cache_dir=str(m1_cache),
                     results_path=str(out_json),
                     window_durations=(10.0, 15.0, 30.0),
                     n_boot=100,
@@ -563,7 +566,7 @@ class TestRealtimeDemoTracker(unittest.TestCase):
             shown_frames = []
             with (
                 patch.dict(sys.modules, {"mediapipe": fake_mp}),
-                patch("demo.create_face_landmarker", return_value=StaticLandmarker()),
+                patch("webcam_demo.create_face_landmarker", return_value=StaticLandmarker()),
                 patch("cv2.imshow", side_effect=lambda title, img: shown_frames.append(img.shape)),
                 patch("cv2.waitKey", return_value=-1),
                 patch("cv2.destroyAllWindows"),
@@ -572,6 +575,52 @@ class TestRealtimeDemoTracker(unittest.TestCase):
                 run_webcam_demo(video_path=str(vid), model_path=str(model_path), method="pos")
 
             self.assertEqual(len(shown_frames), 15)
+
+    def test_run_webcam_demo_exits_when_window_closed_via_x_button(self):
+        landmarks_frame = _landmarks_with_eyes_and_irises()
+
+        class StaticLandmarker:
+            def detect_for_video(self, mp_image, timestamp_ms):
+                return SimpleNamespace(face_landmarks=[landmarks_frame])
+
+            def close(self):
+                pass
+
+        fake_mp = SimpleNamespace(
+            Image=lambda image_format, data: data,
+            ImageFormat=SimpleNamespace(SRGB=1),
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            vid = root / "demo_close.avi"
+            model_path = root / "dummy.task"
+            model_path.write_bytes(b"model")
+            writer = cv2.VideoWriter(str(vid), cv2.VideoWriter_fourcc(*"MJPG"), 30.0, (320, 240))
+            self.assertTrue(writer.isOpened())
+            try:
+                bgr = np.full((240, 320, 3), (110, 140, 175), dtype=np.uint8)
+                for _ in range(15):
+                    writer.write(bgr)
+            finally:
+                writer.release()
+
+            shown_frames = []
+            # Window visible on frames 1-2, then closed via [X] button (WND_PROP_VISIBLE -> 0.0)
+            vis_seq = iter([1.0, 1.0, 1.0, 0.0])
+            with (
+                patch.dict(sys.modules, {"mediapipe": fake_mp}),
+                patch("webcam_demo.create_face_landmarker", return_value=StaticLandmarker()),
+                patch("cv2.imshow", side_effect=lambda title, img: shown_frames.append(img.shape)),
+                patch("cv2.waitKey", return_value=-1),
+                patch("cv2.getWindowProperty", side_effect=lambda *a: next(vis_seq, 0.0)),
+                patch("cv2.destroyAllWindows"),
+                redirect_stdout(io.StringIO()),
+            ):
+                run_webcam_demo(video_path=str(vid), model_path=str(model_path), method="pos")
+
+            self.assertLess(len(shown_frames), 15)
+            self.assertEqual(len(shown_frames), 2)
 
 
 if __name__ == "__main__":
