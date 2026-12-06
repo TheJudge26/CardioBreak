@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -154,9 +155,15 @@ def _locate_attacked(injected_root: Path | None, video_id: str, variant: str) ->
     for candidate in direct:
         if candidate.is_file():
             return candidate
-    for candidate in injected_root.rglob("*.mkv"):
+    v_low = variant.lower().strip()
+    base_low = base_stem.lower()
+    variant_re = re.compile(rf"(?:^|[_\-.])(?:variant[_\-]?)?{re.escape(v_low)}(?:$|[_\-.])")
+    for candidate in sorted(injected_root.rglob("*.mkv")):
         name = candidate.stem.lower()
-        if variant in name and base_stem.lower() in name:
+        if base_low not in name:
+            continue
+        remaining = name.replace(base_low, "", 1)
+        if candidate.parent.name.lower() == v_low or variant_re.search(remaining):
             return candidate
     return None
 
@@ -261,6 +268,7 @@ def _build_pairs(
         real_path = _locate_real(fake_path, dataset_root, originals)
         if fake_path is None:
             continue
+        meta = None
         if dataset_root is not None:
             try:
                 from deepfake_detector import parse_video_identity_metadata
@@ -277,16 +285,9 @@ def _build_pairs(
         pair_index = len(pairs) + 1
         pair_id = f"pair_{pair_index:02d}"
         pair_label = Path(video_id).stem
-        if dataset_root is not None:
-            try:
-                from deepfake_detector import parse_video_identity_metadata
-
-                meta = parse_video_identity_metadata(fake_path, dataset_root=dataset_root)
-                if meta is not None:
-                    scene = str(meta["scene"]).replace("_", " ").replace("-", " ").title()
-                    pair_label = f"{scene} · {meta['source_id']} → {meta['target_id']}"
-            except Exception:
-                pass
+        if meta is not None:
+            scene = str(meta["scene"]).replace("_", " ").replace("-", " ").title()
+            pair_label = f"{scene} · {meta['source_id']} → {meta['target_id']}"
 
         fake_target = assets_dir / "clips" / f"{pair_id}_fake{fake_path.suffix.lower()}"
         fake_ok = _copy_asset(fake_path, fake_target, no_copy=no_copy)
@@ -328,6 +329,7 @@ def _build_pairs(
             if variant in records
             else f"drop score {drop:.3f}"
         )
+        clean_prob = records.get(variant, {}).get("clean_prob")
         pairs.append({
             "id": pair_id,
             "label": pair_label,
@@ -336,8 +338,7 @@ def _build_pairs(
             "fake": {
                 "path": f"clips/{fake_target.name}",
                 "label": "Clean deepfake",
-                "score": records.get(variant, {}).get("clean_prob")
-                or clean_scores.get(video_id),
+                "score": clean_scores.get(video_id) if clean_prob is None else clean_prob,
             } if fake_ok else None,
             "real": real_asset,
             "attacked": attacked_assets,
@@ -521,7 +522,7 @@ def main() -> int:
         print(f"  camera:  {'ready' if ok else 'not available'} (index {config.CAMERA_INDEX})")
 
     print("\nNext:  python -m ui")
-    return 0 if pairs else 0
+    return 0
 
 
 if __name__ == "__main__":

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
@@ -200,6 +199,11 @@ def create_app(
         filename: str = Query(..., min_length=1, max_length=255),
         act: int | None = Query(default=None, ge=1, le=4),
     ) -> JSONResponse:
+        try:
+            clean_name, suffix = preview.validate_upload_filename(filename)
+        except UploadValidationError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
         content_len = request.headers.get("content-length")
         if content_len is not None:
             try:
@@ -207,18 +211,29 @@ def create_app(
                     raise HTTPException(status_code=413, detail="Uploaded video exceeds 150 MB limit.")
             except ValueError:
                 pass
-        chunks = bytearray()
-        async for chunk in request.stream():
-            if len(chunks) + len(chunk) > MAX_UPLOAD_BYTES:
-                raise HTTPException(status_code=413, detail="Uploaded video exceeds 150 MB limit.")
-            chunks.extend(chunk)
-        raw = bytes(chunks)
+
+        dest = preview.allocate_upload_path(suffix)
+        total_bytes = 0
         try:
+            with dest.open("wb") as fh:
+                async for chunk in request.stream():
+                    if not chunk:
+                        continue
+                    total_bytes += len(chunk)
+                    if total_bytes > MAX_UPLOAD_BYTES:
+                        raise HTTPException(status_code=413, detail="Uploaded video exceeds 150 MB limit.")
+                    fh.write(chunk)
+            if total_bytes == 0:
+                raise HTTPException(status_code=400, detail="Uploaded file is empty.")
             state = await asyncio.to_thread(
-                preview.save_and_activate_upload, raw, filename, act=act
+                preview.activate_upload_file, dest, clean_name, act=act
             )
         except UploadValidationError as exc:
+            dest.unlink(missing_ok=True)
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        except Exception:
+            dest.unlink(missing_ok=True)
+            raise
         return _no_store(state)
 
     @app.post("/api/upload/clear")
@@ -247,22 +262,8 @@ def create_app(
 
     @app.post("/api/restart")
     def api_restart() -> JSONResponse:
-        preview.set_method("pos")
-        preview.set_paused(False)
-        preview.set_detector_config(simulate_deepfake=False)
-        preview.set_attack_config(
-            variant="b", target_bpm=105.0, amplitude=1.8, left_mode="simulated_fake", view_mode="split"
-        )
-        preview.set_stress_config(preset="500k", input_mode="raw", window_sec=10.0)
-        preview.set_pulse_window(15.0)
-        preview.clear_session_log()
-        preview.clear_uploaded_video()
-        cur = preview.state()
-        selected = demo_manifest.resolve(None, "camera") if cur.get("camera_started") else None
-        if selected is not None and cur.get("camera_source"):
-            selected["camera_source"] = cur["camera_source"]
-        preview.set_source(selected)
-        return _no_store({"ok": True, "state": preview.state()})
+        state = preview.restart()
+        return _no_store({"ok": True, "state": state})
 
     @app.get("/api/figures/{figure_id}")
     def api_figure(figure_id: str) -> FileResponse:
@@ -327,7 +328,8 @@ def create_app(
                                 + jpeg
                                 + b"\r\n"
                             )
-                    time.sleep(0.03)
+                    if preview.wait_tick(0.03):
+                        break
             except GeneratorExit:
                 return
 

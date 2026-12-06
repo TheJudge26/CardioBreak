@@ -149,7 +149,7 @@
                 <span class="sim-fake-pill" id="sim-fake-pill" hidden>SIMULATED DEEPFAKE</span>
               </div>
               <span class="cached-pill" id="detect-cached-pill">cached DFD evaluation</span>
-              <span class="live-pill" id="detect-live-pill" hidden><span class="live-dot"></span>Live M2 Physiology Score</span>
+              <span class="live-pill" id="detect-live-pill" hidden><span class="live-dot"></span>Live Physiology Proxy (M2 Features)</span>
             </div>
             <div class="scan-line" id="scan-line" aria-hidden="true"></div>
 
@@ -175,10 +175,10 @@
               </div>
             </div>
 
-            <!-- Live M2 physiology card (camera + uploaded clips) -->
+            <!-- Live M2 physiology proxy card (camera + uploaded clips) -->
             <div class="detect-card live-detect-card" id="live-detect-card" hidden>
               <div class="detect-card-head">
-                <span>Live M2 physiology score</span>
+                <span>Live physiology proxy</span>
                 <span class="tiny-label" id="live-detect-status">initializing…</span>
               </div>
               <div class="detect-score-row">
@@ -188,7 +188,7 @@
               <div class="meter" aria-hidden="true">
                 <div class="meter-track"></div>
                 <div class="meter-fill" id="live-detect-fill"></div>
-                <div class="meter-gate" style="left:50%"><span>0.50 gate</span></div>
+                <div class="meter-gate" style="left:50%"><span>0.50 proxy gate</span></div>
               </div>
               <div class="feature-chips" id="live-feature-chips">
                 <span data-feature="coh">Peak Coh</span>
@@ -487,7 +487,7 @@
           <li data-step="2">
             <button type="button">
               <span class="step-num">02</span>
-              <span class="step-body"><strong>Detect a fake</strong><span>Live 3-ROI M2 physiology</span></span>
+              <span class="step-body"><strong>Detect a fake</strong><span>Live 3-ROI physiology proxy</span></span>
             </button>
           </li>
           <li data-step="3">
