@@ -62,13 +62,18 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-### 2. Run Live Webcam Monitor or Offline Tests
+### 2. Run Live Camera Web UI, OpenCV Monitor, or Offline Tests
 ```bash
-# Live webcam heart-rate monitor (uses .venv automatically if present)
+# Local real-time laptop-camera web UI (http://localhost:8000)
+# Uses browser getUserMedia over local WebSocket — works on Windows, WSL2, macOS & Linux
+make ui
+# or: .venv/bin/python -m ui
+
+# Classic OpenCV webcam heart-rate monitor (uses .venv automatically if present)
 make webcam
 # or: python webcam_demo.py --method pos
 
-# Run all 79 offline tests (no datasets or camera required)
+# Run all offline tests (no datasets or camera required)
 make test
 # or: python -W error::ResourceWarning -m unittest discover -s tests -v
 ```
@@ -158,6 +163,7 @@ Run `make help` anytime to see every shortcut defined in [Makefile](Makefile):
 | Command | Description | Default / Options |
 |---|---|---|
 | `make help` | Show available commands in terminal | Default goal |
+| `make ui` | Launch local real-time laptop-camera web UI (`http://localhost:8000`) | Uses browser `getUserMedia` + WebSocket |
 | `make webcam` | Live webcam BPM monitor | `METHOD=pos` (`chrom`), `WINDOW=10` |
 | `make demo` | Stream all 9 attacked deepfake samples | `DRIVE_DATA="G:/My Drive/CardioBreak_Data"` |
 | `make compare` | Side-by-side playlist: original fake vs. injected fake | Toggle via `Next >` (`n`) |
