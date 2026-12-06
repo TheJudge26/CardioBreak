@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>CardioBreak · Live Forensic Lab</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f766e'/%3E%3Cpath d='M5 17h5l2-6 4 12 3-8 2 2h6' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/styles.css?v=0.4.2">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" fill="none">
+            <path d="M5 21h7l3-9 5 18 4-13 2 4h9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">CardioBreak</span>
+          <span class="brand-sub">rPPG red-team · live forensic lab</span>
+        </div>
+      </div>
+
+      <div class="topbar-center">
+        <div class="run-status is-idle" id="run-status">
+          <span class="status-dot"></span>
+          <span id="run-status-label">Ready</span>
+        </div>
+        <div class="step-chip">Step <strong id="step-number">1</strong><span>/ 4</span></div>
+        <div class="upload-chip" id="upload-chip" hidden>
+          <span id="upload-chip-name">clip.mp4</span>
+          <button type="button" id="upload-clear-btn" aria-label="Return to camera" title="Clear uploaded video">✕</button>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button class="ghost-button" id="upload-button" type="button" title="Analyze any local .mp4, .mkv, .avi, or .mov video">
+          Upload video
+        </button>
+        <input id="video-upload-input" type="file" accept=".mp4,.avi,.mkv,.mov,video/*" hidden>
+        <button class="ghost-button" id="preflight-button" type="button">
+          <span class="preflight-dot" id="preflight-dot"></span>
+          Preflight
+        </button>
+        <button class="icon-button" id="fullscreen-button" type="button" aria-label="Toggle fullscreen" title="Fullscreen (F)">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M8 3H3v5M16 3h5v5M21 16v5h-5M3 16v5h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="console">
+      <section class="stage-panel" aria-label="Live preview and controls">
+        <div class="stage" id="stage" data-act="1" data-mode="idle" data-act4-view="benchmarks">
+          <img class="stream" id="stream" src="/stream.mjpg" alt="CardioBreak live preview">
+          <div class="stage-vignette" aria-hidden="true"></div>
+
+          <div class="drop-overlay" id="drop-overlay" hidden>
+            <div class="drop-overlay-box">
+              <strong>Drop video file to analyze locally</strong>
+              <span>Supports .mp4, .mkv, .avi, .mov (stays strictly on localhost)</span>
+            </div>
+          </div>
+
+          <div class="stage-fallback" id="stage-fallback">
+            <div class="fallback-inner">
+              <div class="fallback-icon" id="fallback-icon" aria-hidden="true">
+                <svg viewBox="0 0 48 48" fill="none">
+                  <rect x="5" y="10" width="38" height="28" rx="5" stroke="currentColor" stroke-width="1.8"/>
+                  <circle cx="24" cy="24" r="7" stroke="currentColor" stroke-width="1.8"/>
+                  <path d="M15 10l2-4h14l2 4" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                </svg>
+              </div>
+              <p class="eyebrow" id="fallback-eyebrow">Act 1 · Build</p>
+              <h2 id="fallback-title">Start with a live pulse</h2>
+              <p id="fallback-copy">Allow your laptop webcam or drop any local video clip. BPM and live FFT spectrum lock in after six seconds.</p>
+              <div class="fallback-actions">
+                <button class="primary-button" id="fallback-action" type="button">Start laptop camera</button>
+                <button class="secondary-button fallback-secondary" id="fallback-secondary" type="button" hidden>Upload local video</button>
+              </div>
+              <p class="fallback-hint" id="fallback-hint">Tip: sit still, face even lighting, and keep forehead and cheeks unobstructed.</p>
+            </div>
+          </div>
+
+          <!-- Act 1: live pulse + FFT spectrum + signal quality -->
+          <div class="stage-overlay overlay-act1" data-overlay="1">
+            <div class="stage-topline">
+              <div class="topline-group">
+                <span class="source-pill" id="source-pill"><span class="live-dot"></span><span id="source-pill-label">LIVE</span></span>
+                <span class="quality-pill is-good" id="quality-pill">
+                  <span class="quality-dot"></span>
+                  <span id="quality-label">Signal ready</span>
+                  <span class="roi-dots" aria-label="Skin ROI tracking">
+                    <i id="roi-dot-fh" title="Forehead">FH</i>
+                    <i id="roi-dot-lc" title="Left cheek">LC</i>
+                    <i id="roi-dot-rc" title="Right cheek">RC</i>
+                  </span>
+                </span>
+              </div>
+              <span class="method-pill" id="method-pill">POS · 15 s window</span>
+            </div>
+            <div class="face-warning" id="face-warning" hidden>
+              <strong id="face-warning-title">No face detected</strong>
+              <span id="face-warning-sub">Center your face in frame and face even lighting</span>
+            </div>
+            <div class="bpm-float">
+              <div class="bpm-float-line">
+                <span class="bpm-float-value" id="bpm-float-value">--</span>
+                <span class="bpm-float-unit">BPM</span>
+              </div>
+              <span class="bpm-float-state" id="bpm-float-state">measuring 0.0 / 6.0 s</span>
+            </div>
+            <div class="telemetry-pod">
+              <div class="pod-section">
+                <div class="pod-head">
+                  <span class="wave-label">PULSE WAVE</span>
+                  <span class="pod-meta" id="pod-snr-meta">SNR --</span>
+                </div>
+                <svg class="wave-svg pod-wave" viewBox="0 0 320 42" preserveAspectRatio="none" aria-hidden="true">
+                  <path class="wave-grid" d="M0 21H320"/>
+                  <path class="wave-line" id="wave-float-path" d="M0 21H320"/>
+                </svg>
+              </div>
+              <div class="pod-section">
+                <div class="pod-head">
+                  <span class="wave-label">FFT SPECTRUM (42–180 BPM)</span>
+                  <span class="pod-meta" id="pod-peak-meta">Peak --</span>
+                </div>
+                <svg class="spectrum-svg" viewBox="0 0 320 46" preserveAspectRatio="none" aria-hidden="true">
+                  <path class="spectrum-area" id="act1-spec-area" d="M0 44H320"/>
+                  <path class="spectrum-line" id="act1-spec-line" d="M0 44H320"/>
+                  <line class="spectrum-peak-line" id="act1-spec-peak" x1="-10" x2="-10" y1="2" y2="44"/>
+                </svg>
+                <div class="spectrum-axis">
+                  <span>42</span><span>88</span><span>134</span><span>180 BPM</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Act 2: webcam-calibrated live M2 detector -->
+          <div class="stage-overlay overlay-act2" data-overlay="2">
+            <div class="stage-topline">
+              <div class="topline-group">
+                <span class="source-pill is-neutral" id="act2-mode-pill"><span class="dot-neutral"></span><span id="act2-mode-label">M2 · DETECTOR</span></span>
+                <span class="sim-fake-pill" id="sim-fake-pill" hidden>SIMULATED DEEPFAKE</span>
+              </div>
+              <span class="cached-pill" id="detect-cached-pill">cached DFD evaluation</span>
+              <span class="live-pill" id="detect-live-pill" hidden><span class="live-dot"></span>Live M2 Physiology Score</span>
+            </div>
+            <div class="scan-line" id="scan-line" aria-hidden="true"></div>
+
+            <!-- Cached clip detector card -->
+            <div class="detect-card" id="detect-card">
+              <div class="detect-card-head">
+                <span>Cached DFD fake score</span>
+                <span class="tiny-label" id="detect-clip-label">awaiting run</span>
+              </div>
+              <div class="detect-score-row">
+                <span class="detect-score" id="detect-score">0.00</span>
+                <span class="detect-verdict" id="detect-verdict">READY</span>
+              </div>
+              <div class="meter" aria-hidden="true">
+                <div class="meter-track"></div>
+                <div class="meter-fill" id="detect-fill"></div>
+                <div class="meter-gate" style="left:65%"><span>0.65 gate</span></div>
+              </div>
+              <div class="feature-chips" id="feature-chips">
+                <span data-feature="coh">Coherence</span>
+                <span data-feature="plv">+ PLV</span>
+                <span data-feature="pivot">+ Pivot</span>
+              </div>
+            </div>
+
+            <!-- Live M2 physiology card (camera + uploaded clips) -->
+            <div class="detect-card live-detect-card" id="live-detect-card" hidden>
+              <div class="detect-card-head">
+                <span>Live M2 physiology score</span>
+                <span class="tiny-label" id="live-detect-status">initializing…</span>
+              </div>
+              <div class="detect-score-row">
+                <span class="detect-score" id="live-detect-score">--</span>
+                <span class="detect-verdict" id="live-detect-verdict">BUFFERING</span>
+              </div>
+              <div class="meter" aria-hidden="true">
+                <div class="meter-track"></div>
+                <div class="meter-fill" id="live-detect-fill"></div>
+                <div class="meter-gate" style="left:50%"><span>0.50 gate</span></div>
+              </div>
+              <div class="feature-chips" id="live-feature-chips">
+                <span data-feature="coh">Peak Coh</span>
+                <span data-feature="plv">Narrow PLV</span>
+                <span data-feature="bpm">BPM Sync</span>
+                <span data-feature="snr">Cardiac SNR</span>
+              </div>
+              <div class="live-detect-detail" id="live-detect-detail">
+                <div><span>Peak Coh</span> <strong id="live-coh-value">--</strong></div>
+                <div><span>Narrow PLV</span> <strong id="live-plv-value">--</strong></div>
+                <div><span>BPM Spread</span> <strong id="live-spread-value">--</strong></div>
+                <div><span>Cardiac SNR</span> <strong id="live-snr-value">--</strong></div>
+              </div>
+              <div class="roi-bpm-strip" id="roi-bpm-strip">
+                <span>Forehead: <strong id="roi-forehead-bpm">--</strong></span>
+                <span>L Cheek: <strong id="roi-left-bpm">--</strong></span>
+                <span>R Cheek: <strong id="roi-right-bpm">--</strong></span>
+              </div>
+            </div>
+
+            <div class="clip-caption" id="clip-caption">Start your laptop camera for live 3-ROI M2 scoring, or upload a local video.</div>
+          </div>
+
+          <!-- Act 3: live fake -> injected bypass + dual spectrum + Delta x25 -->
+          <div class="stage-overlay overlay-act3" data-overlay="3">
+            <div class="compare-labels">
+              <div class="compare-label left">
+                <span class="compare-tag is-fake-tag" id="compare-left-tag">SIMULATED DEEPFAKE</span>
+                <span class="compare-sub" id="compare-left-sub">pulse-stripped webcam</span>
+              </div>
+              <div class="compare-label right">
+                <span class="compare-tag is-attack" id="compare-right-tag">PULSE-INJECTED · VAR B</span>
+                <span class="compare-sub" id="compare-right-sub">feathered skin +105 BPM</span>
+              </div>
+            </div>
+            <div class="psnr-pill" id="psnr-pill">waiting for frames…</div>
+
+            <div class="forensic-dock" id="attack-result">
+              <div class="dock-scores">
+                <div class="attack-score">
+                  <span class="attack-score-label" id="attack-label-left">left · fake</span>
+                  <span class="attack-score-value" id="attack-score-left">--</span>
+                  <span class="attack-score-verdict" id="attack-verdict-left">WAITING</span>
+                </div>
+                <div class="dock-spectra">
+                  <div class="dual-legend">
+                    <span><i class="swatch-left"></i>Left</span>
+                    <span><i class="swatch-right"></i>Injected</span>
+                    <span class="target-tag" id="dual-target-tag">Target 105 BPM</span>
+                  </div>
+                  <svg class="dual-spectrum-svg" viewBox="0 0 260 54" preserveAspectRatio="none" aria-hidden="true">
+                    <path class="spec-left-line" id="act3-spec-left" d="M0 50H260"/>
+                    <path class="spec-right-area" id="act3-spec-right-area" d="M0 50H260"/>
+                    <path class="spec-right-line" id="act3-spec-right" d="M0 50H260"/>
+                    <line class="spec-target-line" id="act3-spec-target" x1="118" x2="118" y1="2" y2="50"/>
+                  </svg>
+                  <div class="dual-axis"><span>42</span><span>88</span><span>134</span><span>180 BPM</span></div>
+                </div>
+                <div class="attack-score">
+                  <span class="attack-score-label" id="attack-label-right">right · injected</span>
+                  <span class="attack-score-value" id="attack-score-right">--</span>
+                  <span class="attack-score-verdict" id="attack-verdict-right">WAITING</span>
+                </div>
+                <div class="bypass-stamp" id="bypass-stamp">MEASURING</div>
+              </div>
+            </div>
+            <p class="attack-footnote" id="attack-footnote">Left strips biological pulse (FAKE); right injects a feathered skin pulse (TPDF) so the live detector flips to REAL.</p>
+          </div>
+
+          <!-- Act 4A: Live M4 compression & window stress overlay -->
+          <div class="stage-overlay overlay-act4-stress" data-overlay="4-stress">
+            <div class="compare-labels">
+              <div class="compare-label left">
+                <span class="compare-tag is-clean" id="stress-left-tag">CLEAN INPUT · 4M</span>
+                <span class="compare-sub" id="stress-left-sub">raw live webcam</span>
+              </div>
+              <div class="compare-label right">
+                <span class="compare-tag is-stressed" id="stress-right-tag">COMPRESSED · 500k</span>
+                <span class="compare-sub" id="stress-right-sub">social re-encode · 10 s window</span>
+              </div>
+            </div>
+            <div class="psnr-pill stress-psnr-pill" id="stress-psnr-pill">measuring PSNR…</div>
+
+            <div class="forensic-dock stress-dock" id="stress-dock">
+              <div class="dock-scores">
+                <div class="attack-score">
+                  <span class="attack-score-label" id="stress-label-left">clean · 4m</span>
+                  <span class="attack-score-value" id="stress-bpm-left">--</span>
+                  <span class="attack-score-verdict is-real" id="stress-meta-left">SNR -- dB</span>
+                </div>
+                <div class="dock-spectra">
+                  <div class="dual-legend">
+                    <span><i class="swatch-right"></i>Clean</span>
+                    <span><i class="swatch-stress"></i>Compressed</span>
+                    <span class="target-tag" id="stress-snr-drop">Δ SNR --</span>
+                  </div>
+                  <svg class="dual-spectrum-svg" viewBox="0 0 260 54" preserveAspectRatio="none" aria-hidden="true">
+                    <path class="spec-right-area" id="act4-spec-clean-area" d="M0 50H260"/>
+                    <path class="spec-right-line" id="act4-spec-clean" d="M0 50H260"/>
+                    <path class="spec-stress-line" id="act4-spec-stress" d="M0 50H260"/>
+                  </svg>
+                  <div class="dual-axis"><span>42</span><span>88</span><span>134</span><span>180 BPM</span></div>
+                </div>
+                <div class="attack-score">
+                  <span class="attack-score-label" id="stress-label-right">500k · social</span>
+                  <span class="attack-score-value" id="stress-bpm-right">--</span>
+                  <span class="attack-score-verdict" id="stress-meta-right">SNR -- dB</span>
+                </div>
+                <div class="bypass-stamp stress-stamp" id="stress-stamp">MEASURING</div>
+              </div>
+            </div>
+            <p class="attack-footnote" id="stress-footnote">Step down 4M → 2M → 1M → 500k → 250k to watch 4:2:0 compression erase the cardiac peak and flip the live M2 score.</p>
+          </div>
+
+          <!-- Act 4B: interactive benchmark explorer & live session scorecard -->
+          <div class="results-stage" data-overlay="4" id="results-stage">
+            <div class="results-header">
+              <div>
+                <p class="eyebrow">Act 4 · Evaluate &amp; Live Scorecard</p>
+                <h2>The detector measures a pulse.<br><em>Then we injected and compressed it.</em></h2>
+              </div>
+              <div class="results-header-actions">
+                <button class="results-focus-reset" id="results-focus-reset" type="button" hidden>← All 3 charts</button>
+                <div class="results-badge" id="results-badge">Click M1–M4 to inspect</div>
+              </div>
+            </div>
+            <div class="results-cards" id="results-cards"></div>
+            <div class="session-strip" id="session-strip" aria-label="Live session scorecard"></div>
+            <div class="results-charts" id="results-charts-overview">
+              <article class="chart-card">
+                <header><span class="tag">M2</span><h3>Detector ablation</h3></header>
+                <div class="chart" id="chart-m2"></div>
+              </article>
+              <article class="chart-card">
+                <header><span class="tag">M3</span><h3>Attack collapse</h3></header>
+                <div class="chart" id="chart-m3"></div>
+              </article>
+              <article class="chart-card">
+                <header><span class="tag">M4</span><h3>Compression stress</h3></header>
+                <div class="chart" id="chart-m4"></div>
+                <div class="chart-legend" id="chart-m4-legend"></div>
+              </article>
+            </div>
+            <div class="results-detail" id="results-detail" hidden>
+              <article class="chart-card detail-main-card">
+                <header>
+                  <span class="tag" id="detail-tag">M1</span>
+                  <h3 id="detail-title">Pulse extraction</h3>
+                  <span class="detail-subtitle" id="detail-subtitle"></span>
+                </header>
+                <div class="chart" id="chart-detail"></div>
+                <div class="chart-legend" id="chart-detail-legend"></div>
+              </article>
+              <aside class="detail-side-card" id="detail-side-card"></aside>
+            </div>
+            <div class="chart-tooltip" id="chart-tooltip" hidden></div>
+            <div class="results-footer">
+              <p><strong>Build → Break → Evaluate.</strong> A biologically grounded detector is only as robust as the biology it measures.</p>
+              <span id="metrics-source">Published report metrics</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="controls" id="controls">
+          <!-- Act 1 controls -->
+          <div class="control-set" data-controls="1">
+            <button class="primary-button" id="start-camera" type="button">
+              <span class="button-dot"></span><span id="start-camera-label">Start camera</span>
+            </button>
+            <label class="select-wrap camera-select-wrap" id="camera-select-wrap" hidden>
+              <span class="sr-only">Camera device</span>
+              <select id="camera-select"></select>
+            </label>
+            <div class="segmented" role="group" aria-label="rPPG method">
+              <button class="segment is-active" data-method="pos" type="button">POS</button>
+              <button class="segment" data-method="chrom" type="button">CHROM</button>
+            </div>
+            <div class="segmented" id="pulse-window-group" role="group" aria-label="Live pulse analysis window">
+              <button class="segment" data-pulse-window="6" type="button" title="6 s rolling pulse window (fastest motion recovery)">6s</button>
+              <button class="segment" data-pulse-window="10" type="button" title="10 s rolling pulse window (balanced)">10s</button>
+              <button class="segment is-active" data-pulse-window="15" type="button" title="15 s rolling pulse window (M1 gate · 4.0 BPM FFT bin, 6 s warmup)">15s</button>
+            </div>
+            <button class="secondary-button toggle-button is-on" id="mirror-toggle" type="button" title="Flip camera horizontally">Mirror</button>
+            <button class="secondary-button" id="use-demo-clip" type="button" hidden>Demo clip</button>
+            <span class="control-note" id="act1-note">Browser webcam ready · or drop a video</span>
+            <button class="text-button" id="act1-next" type="button">Next: detect →</button>
+          </div>
+
+          <!-- Act 2 controls -->
+          <div class="control-set" data-controls="2">
+            <button class="primary-button" id="act2-camera-btn" type="button">
+              <span class="button-dot"></span><span>Live camera</span>
+            </button>
+            <button class="secondary-button toggle-button" id="simulate-fake-toggle" type="button" title="Strip your real heartbeat and inject decorrelated skin flicker to test FAKE detection live">
+              Simulate deepfake
+            </button>
+            <label class="select-wrap" id="pair-select-2-wrap">
+              <span class="sr-only">Demo pair</span>
+              <select id="pair-select-2"></select>
+            </label>
+            <div class="segmented" id="clip-kind-group" role="group" aria-label="Clip kind">
+              <button class="segment" data-clip-kind="real" type="button">Real</button>
+              <button class="segment is-active" data-clip-kind="fake" type="button">Fake</button>
+            </div>
+            <button class="icon-text-button" id="pause-2" type="button">
+              <span class="pause-icon" aria-hidden="true">❚❚</span><span id="pause-2-label">Pause</span>
+            </button>
+            <button class="secondary-button" id="run-detection" type="button">Scan pulse</button>
+            <button class="text-button" id="act2-next" type="button">Next: break it →</button>
+          </div>
+
+          <!-- Act 3 controls -->
+          <div class="control-set control-set-act3" data-controls="3">
+            <div class="segmented" id="left-mode-group" role="group" aria-label="Left pane source">
+              <button class="segment is-active" data-left-mode="simulated_fake" type="button" title="Left strips biological pulse so detector reads FAKE before injection">Sim. Fake</button>
+              <button class="segment" data-left-mode="original" type="button" title="Compare unmodified live camera directly against injected pulse">Raw Cam</button>
+            </div>
+            <div class="segmented" role="group" aria-label="Attack variant">
+              <button class="segment" data-variant="a" type="button" title="Variant A: rigid sine">A</button>
+              <button class="segment is-active" data-variant="b" type="button" title="Variant B: HRV drift">B</button>
+              <button class="segment" data-variant="c" type="button" title="Variant C: per-patch jitter">C</button>
+            </div>
+            <div class="segmented" id="amp-mode-group" role="group" aria-label="Injection amplitude">
+              <button class="segment" data-amplitude="0.8" type="button" title="0.8 · Paper amplitude (PSNR ~57 dB)">0.8</button>
+              <button class="segment is-active" data-amplitude="1.8" type="button" title="1.8 · Live webcam default">1.8</button>
+              <button class="segment" data-amplitude="3.5" type="button" title="3.5 · Strong pulse injection">3.5</button>
+            </div>
+            <label class="bpm-slider-wrap" id="live-bpm-wrap" title="Target synthetic heart rate">
+              <span><strong id="target-bpm-value">105</strong> BPM</span>
+              <input id="target-bpm-slider" type="range" min="60" max="140" step="1" value="105">
+            </label>
+            <div class="segmented" id="view-mode-group" role="group" aria-label="Stage visualization mode">
+              <button class="segment is-active" data-view-mode="split" type="button">Split</button>
+              <button class="segment" data-view-mode="delta" type="button" title="Amplify |Right - Left| x25 to reveal the feathered skin mask">Delta ×25</button>
+              <button class="segment" data-view-mode="boost" type="button" title="Display-only 8x visual amplification without affecting PSNR or detector">8×</button>
+            </div>
+            <label class="select-wrap" id="pair-select-3-wrap" hidden>
+              <span class="sr-only">Demo pair</span>
+              <select id="pair-select-3"></select>
+            </label>
+            <button class="icon-text-button" id="pause-3" type="button" title="Pause / Resume">
+              <span class="pause-icon" aria-hidden="true">❚❚</span><span id="pause-3-label">Pause</span>
+            </button>
+            <button class="primary-button is-attack" id="replay-attack" type="button" hidden>Replay</button>
+            <button class="text-button" id="act3-next" type="button">Results →</button>
+          </div>
+
+          <!-- Act 4 controls -->
+          <div class="control-set control-set-act4" data-controls="4">
+            <div class="segmented" id="act4-view-group" role="group" aria-label="Act 4 mode">
+              <button class="segment" data-act4-view="stress" type="button" title="Run real-time M4 compression & window stress on your live camera or video">Live Stress</button>
+              <button class="segment is-active" data-act4-view="benchmarks" type="button" title="Explore M1-M4 benchmarks & your live session scorecard">Benchmarks</button>
+            </div>
+            <div class="segmented" id="stress-input-group" role="group" aria-label="Stress input signal" hidden>
+              <button class="segment is-active" data-stress-input="raw" type="button" title="Stress-test your raw live heartbeat">Raw</button>
+              <button class="segment" data-stress-input="injected" type="button" title="Stress-test a synthetic injected pulse (+105 BPM)">Injected</button>
+            </div>
+            <div class="segmented" id="stress-preset-group" role="group" aria-label="Compression bitrate preset" hidden>
+              <button class="segment" data-stress-preset="clean" type="button" title="Uncompressed 4M reference">4M</button>
+              <button class="segment" data-stress-preset="2000k" type="button" title="2M HD stream compression">2M</button>
+              <button class="segment" data-stress-preset="1000k" type="button" title="1M WebRTC compression">1M</button>
+              <button class="segment is-active" data-stress-preset="500k" type="button" title="500k social video compression">500k</button>
+              <button class="segment" data-stress-preset="250k" type="button" title="250k heavy re-encoding">250k</button>
+            </div>
+            <div class="segmented" id="stress-window-group" role="group" aria-label="Analysis window length" hidden>
+              <button class="segment" data-stress-window="6" type="button" title="6 second analysis window">6s</button>
+              <button class="segment is-active" data-stress-window="10" type="button" title="10 second analysis window">10s</button>
+              <button class="segment" data-stress-window="15" type="button" title="15 second analysis window">15s</button>
+            </div>
+            <button class="icon-text-button" id="pause-4" type="button" hidden>
+              <span class="pause-icon" aria-hidden="true">❚❚</span><span id="pause-4-label">Pause</span>
+            </button>
+            <button class="secondary-button" id="back-to-attack" type="button">← Back</button>
+            <button class="secondary-button" id="export-session" type="button" title="Download your live session scorecard and metrics as JSON">Export JSON</button>
+            <button class="secondary-button" id="open-figures" type="button">Figures</button>
+            <button class="primary-button" id="restart-demo" type="button">Restart</button>
+            <span class="control-note" id="act4-note">Click M1–M4 cards to inspect</span>
+          </div>
+        </div>
+      </section>
+
+      <aside class="story-panel" aria-label="Demo flow and live signal">
+        <div class="story-head">
+          <p class="eyebrow" id="story-eyebrow">Act 1 · Build</p>
+          <h1 id="story-title">Live pulse</h1>
+          <p id="story-copy">A heartbeat can be extracted from your laptop camera in real time from subtle forehead and cheek color changes.</p>
+        </div>
+
+        <ol class="steps" id="steps">
+          <li data-step="1" class="is-active">
+            <button type="button">
+              <span class="step-num">01</span>
+              <span class="step-body"><strong>Live pulse</strong><span>BPM + live FFT spectrum</span></span>
+            </button>
+          </li>
+          <li data-step="2">
+            <button type="button">
+              <span class="step-num">02</span>
+              <span class="step-body"><strong>Detect a fake</strong><span>Live 3-ROI M2 physiology</span></span>
+            </button>
+          </li>
+          <li data-step="3">
+            <button type="button">
+              <span class="step-num">03</span>
+              <span class="step-body"><strong>Break it</strong><span>Fake → Injected bypass + Δ×25</span></span>
+            </button>
+          </li>
+          <li data-step="4">
+            <button type="button">
+              <span class="step-num">04</span>
+              <span class="step-body"><strong>Evaluate</strong><span>Live compression + scorecard</span></span>
+            </button>
+          </li>
+        </ol>
+
+        <div class="live-card" id="live-card">
+          <div class="live-card-head">
+            <span>Signal monitor</span>
+            <span class="signal-pill" id="signal-pill">idle</span>
+          </div>
+          <div class="bpm-readout">
+            <span id="bpm-value">--</span>
+            <span class="bpm-unit">BPM</span>
+          </div>
+          <div class="signal-meta">
+            <div><span>SNR</span><strong id="snr-value">--</strong></div>
+            <div><span>Buffer</span><strong id="buffer-value">0.0 s</strong></div>
+            <div><span>Method</span><strong id="method-value">POS</strong></div>
+          </div>
+          <svg class="wave-svg sidebar-wave" viewBox="0 0 320 64" preserveAspectRatio="none" aria-hidden="true">
+            <path class="wave-grid" d="M0 32H320"/>
+            <path class="wave-line" id="wave-sidebar-path" d="M0 32H320"/>
+          </svg>
+          <div class="signal-foot">
+            <span id="signal-source">No source</span>
+            <span id="signal-fps">-- fps</span>
+          </div>
+        </div>
+
+        <div class="presenter-note">
+          <span class="note-label">Presenter cue</span>
+          <p id="presenter-cue">“This is a real pulse measured from tiny skin-colour changes — no wearable.”</p>
+        </div>
+
+        <div class="shortcut-strip" aria-label="Keyboard shortcuts">
+          <span><kbd>1</kbd>–<kbd>4</kbd> acts</span>
+          <span><kbd>C</kbd> camera</span>
+          <span><kbd>M</kbd> method</span>
+          <span><kbd>F</kbd> full</span>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Off-screen elements used by BrowserCamera (kept rendered so video.play() never stalls) -->
+  <video id="camera-video" class="camera-capture-node" autoplay playsinline muted></video>
+  <canvas id="camera-canvas" class="camera-capture-node"></canvas>
+
+  <dialog class="dialog" id="preflight-dialog">
+    <div class="dialog-head">
+      <div>
+        <p class="eyebrow">Before the talk</p>
+        <h2>Demo preflight</h2>
+      </div>
+      <button class="icon-button" id="preflight-close" type="button" aria-label="Close preflight">✕</button>
+    </div>
+    <div class="check-list" id="check-list"></div>
+    <div class="dialog-note">
+      <strong>Local &amp; private.</strong> Your laptop webcam and any uploaded video clips stay strictly on <code>localhost</code> — nothing leaves your machine.
+    </div>
+    <div class="dialog-actions">
+      <code>python -m ui.prepare_demo --drive &lt;CardioBreak_Data&gt;</code>
+      <button class="primary-button" id="preflight-done" type="button">Looks good</button>
+    </div>
+  </dialog>
+
+  <dialog class="dialog figures-dialog" id="figures-dialog">
+    <div class="dialog-head">
+      <div>
+        <p class="eyebrow">Saved artifacts</p>
+        <h2>Result figures</h2>
+      </div>
+      <button class="icon-button" id="figures-close" type="button" aria-label="Close figures">✕</button>
+    </div>
+    <div class="figures-grid" id="figures-grid"></div>
+  </dialog>
+
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <noscript>
+    <div class="noscript">CardioBreak needs JavaScript for the live forensic lab console.</div>
+  </noscript>
+  <script src="/static/app.js?v=0.4.2"></script>
+</body>
+</html>

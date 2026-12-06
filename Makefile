@@ -39,7 +39,7 @@ MAX_CLIPS  ?= 2
 # Set `make` with no arguments to show the help menu instead of running heavy code.
 .DEFAULT_GOAL := help
 
-.PHONY: help webcam demo compare ubfc rppg-clip detector attack benchmark \
+.PHONY: help ui webcam demo compare ubfc rppg-clip detector attack benchmark \
         results figures test test-fast clean
 
 # ----------------------------------------------------------------------------
@@ -49,6 +49,7 @@ MAX_CLIPS  ?= 2
 help:
 	@echo ""
 	@echo "CardioBreak - Available Commands:"
+	@echo "  make ui          Launch local live-camera web UI (http://localhost:8000)"
 	@echo "  make webcam      Start live webcam heart-rate monitor (POS/CHROM + Open button)"
 	@echo "  make demo        Stream the 9 attacked deepfake samples with Prev/Next buttons"
 	@echo "  make compare     Switch between 1 original deepfake and its fake-pulse copy"
@@ -67,6 +68,11 @@ help:
 # ----------------------------------------------------------------------------
 # 2. LIVE VISUAL DEMOS (Best for Live Presentation)
 # ----------------------------------------------------------------------------
+
+# Launches the local FastAPI + browser getUserMedia real-time camera web console.
+# Works across Windows, WSL2, macOS, and Linux at http://localhost:8000.
+ui:
+	"$(PYTHON)" -m ui --model "$(MODEL)"
 
 # Starts your computer webcam and extracts your live heart rate in BPM.
 # Window controls: 'Mode' (or 'm') switches POS/CHROM, 'Open' (or 'o') picks a

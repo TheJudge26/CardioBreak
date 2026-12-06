@@ -6,3 +6,6 @@ matplotlib>=3.7.0
 imageio>=2.30.0
 imageio-ffmpeg>=0.4.8
 mediapipe>=0.10.30
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+websockets>=12.0

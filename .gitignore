@@ -113,3 +113,7 @@ logs/
 
 # Pretrained model files
 *.task
+
+# Local UI demo asset packs & Windows ADS metadata
+demo_assets/
+*:Zone.Identifier
