@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+import mimetypes
 from typing import Any, Literal
+
+# Ensure .js ES modules always serve with valid MIME type on Windows systems.
+mimetypes.add_type("text/javascript", ".js")
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse

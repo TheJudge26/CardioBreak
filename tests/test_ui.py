@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -1375,6 +1376,166 @@ class TestPreviewWorkerAndFastAPIWebSocket(unittest.TestCase):
                     self.assertEqual(len(worker._live_detector._buffer), 0)
                 finally:
                     worker.stop()
+
+    def test_static_assets_and_es_modules_served_with_valid_dom_ids(self):
+        from ui.app import create_app
+        from ui.capture import PreviewWorker
+
+        static_dir = ROOT / "ui" / "static"
+        js_dir = static_dir / "js"
+        html_text = (static_dir / "index.html").read_text(encoding="utf-8")
+        self.assertFalse((static_dir / "app.js").exists())
+        self.assertIn('<script type="module" src="/static/js/app.js', html_text)
+
+        js_files = sorted(js_dir.glob("*.js"))
+        expected_modules = {
+            "app.js",
+            "camera.js",
+            "charts.js",
+            "dom.js",
+            "overlays.js",
+            "results.js",
+            "state.js",
+        }
+        self.assertEqual({p.name for p in js_files}, expected_modules)
+
+        # Verify every DOM ID referenced by $("#...") / $$("#...") exists in index.html
+        html_ids = set(re.findall(r'id=["\']([A-Za-z0-9_-]+)["\']', html_text))
+        for js_path in js_files:
+            src = js_path.read_text(encoding="utf-8")
+            for dom_id in re.findall(r'\$\$?\(\s*["\']#([A-Za-z0-9_-]+)', src):
+                self.assertIn(
+                    dom_id,
+                    html_ids,
+                    msg=f"{js_path.name} references missing DOM id #{dom_id}",
+                )
+
+            # Verify every relative ES module import resolves to an exported symbol
+            for block, rel_mod in re.findall(
+                r'import\s*\{([^}]+)\}\s*from\s*["\'](\./[^"\']+)["\']',
+                src,
+                flags=re.DOTALL,
+            ):
+                target_path = (js_dir / rel_mod).resolve()
+                self.assertTrue(
+                    target_path.is_file(),
+                    msg=f"{js_path.name} imports missing module {rel_mod}",
+                )
+                target_src = target_path.read_text(encoding="utf-8")
+                exports = set(
+                    re.findall(
+                        r'export\s+(?:async\s+)?(?:function|class|const|let|var)\s+([A-Za-z0-9_$]+)',
+                        target_src,
+                    )
+                )
+                for raw_sym in block.split(","):
+                    sym = raw_sym.strip().split(" as ")[0].strip()
+                    if sym:
+                        self.assertIn(
+                            sym,
+                            exports,
+                            msg=f"{js_path.name} imports {sym!r} not exported by {rel_mod}",
+                        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            manifest = self._make_manifest(tmpdir)
+            worker = PreviewWorker(manifest, width=160, height=120, target_fps=15)
+            app = create_app(manifest=manifest, worker=worker)
+            with TestClient(app) as client:
+                home = client.get("/")
+                self.assertEqual(home.status_code, 200)
+                self.assertIn("CardioBreak", home.text)
+
+                css = client.get("/static/styles.css")
+                self.assertEqual(css.status_code, 200)
+                self.assertGreater(len(css.content), 100)
+
+                for js_path in js_files:
+                    resp = client.get(f"/static/js/{js_path.name}")
+                    self.assertEqual(resp.status_code, 200, msg=js_path.name)
+                    self.assertIn("javascript", resp.headers.get("content-type", "").lower())
+
+    def test_full_rest_lifecycle_and_mjpeg_stream_smoke(self):
+        from ui.app import create_app
+        from ui.capture import PreviewWorker
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            manifest = self._make_manifest(tmpdir)
+            worker = PreviewWorker(manifest, width=160, height=120, target_fps=15)
+            app = create_app(manifest=manifest, worker=worker)
+            with TestClient(app) as client:
+                manifest_resp = client.get("/api/manifest")
+                self.assertEqual(manifest_resp.status_code, 200)
+                manifest_json = manifest_resp.json()
+                self.assertIn("manifest", manifest_json)
+                self.assertIn("app", manifest_json)
+                self.assertIn("metrics", manifest_json["manifest"])
+
+                for act_num in (1, 2, 3, 4):
+                    act_resp = client.post("/api/act", json={"act": act_num})
+                    self.assertEqual(act_resp.status_code, 200)
+                    act_json = act_resp.json()
+                    self.assertEqual(act_json["act"], act_num)
+                    self.assertEqual(act_json["state"]["active_act"], act_num)
+
+                self.assertEqual(client.post("/api/method", json={"method": "chrom"}).json()["method"], "chrom")
+                self.assertEqual(client.post("/api/pulse-window", json={"window_sec": 6}).json()["pulse_window_sec"], 6.0)
+
+                det_resp = client.post("/api/detector-config", json={"simulate_deepfake": True})
+                self.assertEqual(det_resp.status_code, 200)
+                self.assertTrue(det_resp.json()["simulate_deepfake"])
+
+                atk_resp = client.post(
+                    "/api/attack-config",
+                    json={
+                        "variant": "c",
+                        "target_bpm": 92,
+                        "amplitude": 1.8,
+                        "left_mode": "original",
+                        "view_mode": "delta",
+                    },
+                )
+                self.assertEqual(atk_resp.status_code, 200)
+                self.assertEqual(atk_resp.json()["attack_config"]["variant"], "c")
+                self.assertEqual(atk_resp.json()["attack_config"]["view_mode"], "delta")
+
+                stress_resp = client.post(
+                    "/api/stress-config",
+                    json={"preset": "250k", "input_mode": "injected", "window_sec": 6},
+                )
+                self.assertEqual(stress_resp.status_code, 200)
+                self.assertEqual(stress_resp.json()["stress_config"]["preset"], "250k")
+                self.assertEqual(stress_resp.json()["stress_config"]["input_mode"], "injected")
+
+                report_resp = client.get("/api/session-report")
+                self.assertEqual(report_resp.status_code, 200)
+                report_json = report_resp.json()
+                self.assertIn("exported_at_unix", report_json)
+                self.assertIn("session_log", report_json)
+                self.assertEqual(report_json["method"], "chrom")
+
+                restart_resp = client.post("/api/restart")
+                self.assertEqual(restart_resp.status_code, 200)
+                restart_json = restart_resp.json()
+                self.assertTrue(restart_json["ok"])
+                self.assertEqual(restart_json["state"]["mode"], "idle")
+                self.assertEqual(restart_json["state"]["active_act"], 1)
+                self.assertEqual(restart_json["state"]["method"], "pos")
+
+                # Stream endpoint emits valid multipart JPEG boundaries immediately
+                buf = bytearray()
+                with client.stream("GET", "/stream.mjpg") as stream_resp:
+                    self.assertEqual(stream_resp.status_code, 200)
+                    self.assertIn(
+                        "multipart/x-mixed-replace",
+                        stream_resp.headers.get("content-type", ""),
+                    )
+                    for chunk in stream_resp.iter_raw():
+                        buf.extend(chunk)
+                        if b"--frame\r\nContent-Type: image/jpeg" in buf and b"\xff\xd8" in buf:
+                            break
+                self.assertIn(b"--frame\r\nContent-Type: image/jpeg", bytes(buf))
+                self.assertIn(b"\xff\xd8", bytes(buf))
 
 
 if __name__ == "__main__":
