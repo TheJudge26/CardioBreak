@@ -808,7 +808,21 @@ export function showErrorFallback(server) {
   });
 }
 
+export function showUploadErrorFallback(message) {
+  setFallback({
+    eyebrow: "Upload failed",
+    title: "Could not load video",
+    copy: message || "The selected video could not be uploaded or decoded.",
+    actionLabel: "Choose another video",
+    action: () => els.videoUploadInput.click(),
+    secondaryLabel: "Use laptop camera",
+    secondaryAction: () => fallbackActions.startBrowserCamera?.(activeCameraModeForAct()),
+    hint: "Supports .mp4, .mkv, .avi, and .mov up to 500 MB (e.g. dfd_dataset .mp4 or injected_samples .mkv).",
+  });
+}
+
 export function showFallbackForAct() {
+  if (state.uploading) return;
   if (state.act === 4 && state.act4View === "benchmarks") return;
   if (state.act === 4 && state.act4View === "stress") {
     setFallback({

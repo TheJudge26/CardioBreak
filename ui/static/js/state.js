@@ -58,6 +58,7 @@ export const state = {
   lastErrorShown: null,
   polling: false,
   connectingCamera: false,
+  uploading: false,
   streamRetryAt: 0,
   detection: { revealed: false, animation: null },
   attack: { revealed: false, animation: null },

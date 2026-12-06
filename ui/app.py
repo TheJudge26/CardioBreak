@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import __version__, config
-from .capture import MAX_UPLOAD_BYTES, PreviewWorker, UploadValidationError
+from .capture import MAX_UPLOAD_BYTES, MAX_UPLOAD_MB, PreviewWorker, UploadValidationError
 from .manifest import DemoManifest
 
 
@@ -120,6 +120,7 @@ def create_app(
                 "width": preview.width,
                 "height": preview.height,
                 "fps": preview.target_fps,
+                "max_upload_bytes": MAX_UPLOAD_BYTES,
             },
         })
 
@@ -212,7 +213,10 @@ def create_app(
         if content_len is not None:
             try:
                 if int(content_len) > MAX_UPLOAD_BYTES:
-                    raise HTTPException(status_code=413, detail="Uploaded video exceeds 150 MB limit.")
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"Uploaded video exceeds {MAX_UPLOAD_MB} MB limit.",
+                    )
             except ValueError:
                 pass
 
@@ -225,7 +229,10 @@ def create_app(
                         continue
                     total_bytes += len(chunk)
                     if total_bytes > MAX_UPLOAD_BYTES:
-                        raise HTTPException(status_code=413, detail="Uploaded video exceeds 150 MB limit.")
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f"Uploaded video exceeds {MAX_UPLOAD_MB} MB limit.",
+                        )
                     fh.write(chunk)
             if total_bytes == 0:
                 raise HTTPException(status_code=400, detail="Uploaded file is empty.")

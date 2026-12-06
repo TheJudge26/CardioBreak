@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -878,7 +881,7 @@ class TestPreviewWorkerAndFastAPIWebSocket(unittest.TestCase):
                     big_resp = client.post(
                         "/api/upload?filename=huge.mp4",
                         content=b"x",
-                        headers={"Content-Type": "application/octet-stream", "Content-Length": str(200 * 1024 * 1024)},
+                        headers={"Content-Type": "application/octet-stream", "Content-Length": str(600 * 1024 * 1024)},
                     )
                     self.assertEqual(big_resp.status_code, 413)
 
@@ -1454,6 +1457,130 @@ class TestPreviewWorkerAndFastAPIWebSocket(unittest.TestCase):
                     resp = client.get(f"/static/js/{js_path.name}")
                     self.assertEqual(resp.status_code, 200, msg=js_path.name)
                     self.assertIn("javascript", resp.headers.get("content-type", "").lower())
+
+                node_bin = shutil.which("node")
+                if node_bin:
+                    manifest_json = client.get("/api/manifest").json()
+                    state_json = client.get("/api/state").json()
+                    node_payload = json.dumps(
+                        {"manifest": manifest_json, "state": state_json, "ids": sorted(html_ids)}
+                    )
+                    node_harness = r"""
+import { readFileSync } from 'node:fs';
+const data = JSON.parse(readFileSync(0, 'utf-8'));
+const noop = () => {};
+const stepButtons = [];
+function makeEl(id = '', tag = 'div') {
+  const listeners = {};
+  const obj = {
+    id, tagName: tag.toUpperCase(), textContent: '', value: '',
+    _innerHTML: '',
+    get innerHTML() { return this._innerHTML; },
+    set innerHTML(v) { this._innerHTML = String(v); if (v === '') this.children.length = 0; },
+    disabled: false, hidden: false, className: '',
+    dataset: {}, style: {}, children: [], open: false, complete: false, naturalWidth: 0,
+    options: [],
+    classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
+    setAttribute: noop, getAttribute: () => null, removeAttribute: noop,
+    addEventListener: (k, fn) => { (listeners[k] ||= []).push(fn); },
+    _trigger: async (k, ev = {}) => { for (const fn of listeners[k] || []) await fn(ev); },
+    appendChild: (c) => { obj.children.push(c); return c; },
+    append: noop, remove: noop, add: (opt) => { obj.options.push(opt); }, showModal: noop, close: noop,
+    getContext: () => ({ save: noop, translate: noop, scale: noop, drawImage: noop, restore: noop }),
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }),
+    querySelector: () => makeEl('', 'span'),
+    querySelectorAll: () => [],
+  };
+  return obj;
+}
+const elsById = new Map(data.ids.map((id) => [id, makeEl(id)]));
+const stepsItems = [1, 2, 3, 4].map((n) => {
+  const btn = makeEl('', 'button');
+  const li = makeEl('', 'li');
+  li.dataset.step = String(n);
+  li.querySelector = () => btn;
+  stepButtons.push(btn);
+  return li;
+});
+const docListeners = {};
+globalThis.window = {
+  location: { origin: 'http://localhost:8000', protocol: 'http:', host: 'localhost:8000', reload: noop },
+  addEventListener: noop, setTimeout: () => 1, clearTimeout: noop, setInterval: () => 1,
+};
+Object.defineProperty(globalThis, 'navigator', {
+  value: { mediaDevices: { getUserMedia: async () => ({ getVideoTracks: () => [] }) }, sendBeacon: noop },
+  configurable: true,
+});
+globalThis.Option = function Option(text = '', value = '') { return { text, value }; };
+globalThis.requestAnimationFrame = () => 1;
+globalThis.cancelAnimationFrame = noop;
+globalThis.document = {
+  body: makeEl('body', 'body'),
+  documentElement: makeEl('html', 'html'),
+  addEventListener: (k, fn) => { docListeners[k] = fn; },
+  createElement: (tag) => makeEl('', tag),
+  createElementNS: (_ns, tag) => makeEl('', tag),
+  querySelector: (sel) => {
+    const m = sel.match(/^#([A-Za-z0-9_-]+)$/);
+    return m ? (elsById.get(m[1]) || null) : makeEl(sel);
+  },
+  querySelectorAll: (sel) => (sel === '#steps li' ? stepsItems : []),
+};
+const errs = [];
+console.error = (...args) => { errs.push(args.join(' ')); };
+let activeState = structuredClone(data.state);
+let uploadTitleDuringFetch = '';
+globalThis.fetch = async (url, opts) => {
+  if (url.startsWith('/api/manifest')) return { ok: true, status: 200, json: async () => data.manifest };
+  if (url.startsWith('/api/upload?')) {
+    uploadTitleDuringFetch = elsById.get('fallback-title').textContent;
+    activeState = { ...activeState, mode: 'uploaded_clip', status: 'buffering', uploaded_clip: { name: 'clip.mp4', duration_sec: 12.0, fps: 24.0 } };
+    return { ok: true, status: 200, json: async () => activeState };
+  }
+  if (url === '/api/act' && opts?.body) {
+    const { act } = JSON.parse(opts.body);
+    activeState = { ...activeState, active_act: act };
+    return { ok: true, status: 200, json: async () => ({ act, available: true, state: activeState }) };
+  }
+  return { ok: true, status: 200, json: async () => activeState };
+};
+await import('./ui/static/js/app.js');
+await docListeners['DOMContentLoaded']();
+const act1Status = elsById.get('run-status-label').textContent;
+const initSigStatus = elsById.get('signal-pill').textContent;
+for (const btn of stepButtons) await btn._trigger('click');
+const cardCount = elsById.get('results-cards').children.length;
+for (let idx = 0; idx < cardCount; idx += 1) await elsById.get('results-cards').children[idx]._trigger('click');
+// Exercise file picker upload & oversized upload error card
+const uploadInput = elsById.get('video-upload-input');
+uploadInput.files = [{ name: 'clip.mp4', size: 1024 }];
+await uploadInput._trigger('change', { target: uploadInput });
+const modeAfterUpload = elsById.get('stage').dataset.mode;
+const uploadSigStatus = elsById.get('signal-pill').textContent;
+uploadInput.files = [{ name: 'huge_ubfc.avi', size: 700 * 1024 * 1024 }];
+await uploadInput._trigger('change', { target: uploadInput });
+const errEyebrow = elsById.get('fallback-eyebrow').textContent;
+console.log(JSON.stringify({ act1Status, initSigStatus, uploadSigStatus, cardCount, uploadTitleDuringFetch, modeAfterUpload, errEyebrow, errs }));
+"""
+                    proc = subprocess.run(
+                        [node_bin, "--input-type=module", "-e", node_harness],
+                        cwd=str(ROOT),
+                        input=node_payload,
+                        text=True,
+                        capture_output=True,
+                        timeout=20,
+                        check=False,
+                    )
+                    self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+                    summary = json.loads(proc.stdout.strip())
+                    self.assertEqual(summary["errs"], [])
+                    self.assertEqual(summary["act1Status"], "Ready")
+                    self.assertEqual(summary["initSigStatus"], "idle")
+                    self.assertEqual(summary["uploadSigStatus"], "measuring")
+                    self.assertEqual(summary["cardCount"], 4)
+                    self.assertEqual(summary["uploadTitleDuringFetch"], "Loading uploaded video")
+                    self.assertEqual(summary["modeAfterUpload"], "uploaded_clip")
+                    self.assertEqual(summary["errEyebrow"], "Upload failed")
 
     def test_full_rest_lifecycle_and_mjpeg_stream_smoke(self):
         from ui.app import create_app

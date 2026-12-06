@@ -15,8 +15,10 @@ import {
   showConnecting,
   showErrorFallback,
   showFallbackForAct,
+  showUploadErrorFallback,
   syncPairSelects,
   updateActChrome,
+  updateActOneOverlay,
   updateClipKindButtons,
   updateControlButtons,
   updateDetectLabel,
@@ -112,7 +114,7 @@ async function init() {
   }
 
   window.setInterval(() => {
-    if (state.connectingCamera) return;
+    if (state.connectingCamera || state.uploading) return;
     if (
       state.browserCamera?.running &&
       !state.browserCamera.paused &&
@@ -586,19 +588,35 @@ async function pushAttackConfig(quiet = false) {
 
 async function onUploadFilePicked(event) {
   const file = event.target.files?.[0];
-  event.target.value = "";
-  if (file) await uploadVideoFile(file);
+  try {
+    if (file) await uploadVideoFile(file);
+  } finally {
+    event.target.value = "";
+  }
 }
 
 async function uploadVideoFile(file) {
+  if (!file || state.uploading) return;
+  const maxBytes = Number(state.app?.max_upload_bytes || 500 * 1024 * 1024);
+  const maxMb = Math.round(maxBytes / (1024 * 1024));
   const act = state.act;
   if (act === 4) {
     state.act4View = "stress";
     updateControlButtons();
   }
+  state.uploading = true;
   if (state.browserCamera?.running) state.browserCamera.setPaused(true);
-  showConnecting("Loading uploaded video", `Analyzing ${file.name} locally on localhost…`);
+  showConnecting("Loading uploaded video", `Reading and uploading ${file.name} locally…`);
   try {
+    if (file.size === 0) {
+      throw new Error(`Selected file (${file.name}) is empty.`);
+    }
+    if (file.size > maxBytes) {
+      const sizeMb = (file.size / (1024 * 1024)).toFixed(0);
+      throw new Error(
+        `${file.name} is ${sizeMb} MB, exceeding the ${maxMb} MB browser upload limit. Try a smaller .mp4/.mkv or use python -m ui.prepare_demo.`,
+      );
+    }
     const url = `/api/upload?filename=${encodeURIComponent(file.name)}&act=${act}`;
     const response = await fetch(url, {
       method: "POST",
@@ -617,18 +635,23 @@ async function uploadVideoFile(file) {
       throw new Error(detail);
     }
     const server = await response.json();
+    state.uploading = false;
     ensureStreamAlive();
     renderServerState(server);
     const warn = server.uploaded_clip?.short_warning;
     toast(warn || `Loaded ${file.name} locally across Acts 1–4.`, warn ? "warn" : "info");
   } catch (error) {
-    toast(error.message || "Could not load video file.", "error");
+    state.uploading = false;
+    const msg = error?.message || "Could not load video file.";
+    toast(msg, "error");
     if (state.browserCamera?.running && !hasUploadedClip()) {
       state.browserCamera.setPaused(false);
       els.stage.dataset.mode = state.server?.mode || activeCameraModeForAct();
     } else {
-      showFallbackForAct();
+      showUploadErrorFallback(msg);
     }
+  } finally {
+    state.uploading = false;
   }
 }
 
@@ -888,7 +911,8 @@ async function pollState() {
     const response = await fetch("/api/state", { cache: "no-store" });
     if (!response.ok) throw new Error(`state ${response.status}`);
     renderServerState(await response.json());
-  } catch {
+  } catch (error) {
+    console.error("pollState failed:", error);
     setRunStatus("Console offline", "error");
     els.signalPill.textContent = "offline";
     els.signalPill.className = "signal-pill is-error";
@@ -961,7 +985,7 @@ function renderServerState(server) {
   updateControlButtons();
   updateVariantButtons();
 
-  if (!state.connectingCamera) {
+  if (!state.connectingCamera && !state.uploading) {
     if (server.status === "opening" && state.lastStatus !== "opening" && !state.browserCamera?.running) {
       showConnecting(
         ["camera", "live_attack", "live_stress"].includes(server.mode) ? "Opening the camera" : "Loading video",

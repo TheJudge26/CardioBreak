@@ -13,7 +13,8 @@ import numpy as np
 from .live_analysis import STRESS_PRESETS
 
 ALLOWED_UPLOAD_EXTENSIONS = {".mp4", ".avi", ".mkv", ".mov"}
-MAX_UPLOAD_BYTES = 150 * 1024 * 1024  # 150 MB
+MAX_UPLOAD_BYTES = 500 * 1024 * 1024  # 500 MB (covers lossless FFV1 .mkv samples)
+MAX_UPLOAD_MB = MAX_UPLOAD_BYTES // (1024 * 1024)
 
 
 class UploadValidationError(ValueError):

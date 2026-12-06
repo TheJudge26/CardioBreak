@@ -46,6 +46,7 @@ from .telemetry import (
 from .uploads import (
     ALLOWED_UPLOAD_EXTENSIONS,
     MAX_UPLOAD_BYTES,
+    MAX_UPLOAD_MB,
     UploadManager,
     UploadValidationError,
     build_uploaded_spec,
@@ -506,7 +507,7 @@ class PreviewWorker:
         if not raw_bytes:
             raise UploadValidationError(400, "Uploaded file is empty.")
         if len(raw_bytes) > MAX_UPLOAD_BYTES:
-            raise UploadValidationError(413, "Uploaded video exceeds the 150 MB local limit.")
+            raise UploadValidationError(413, f"Uploaded video exceeds the {MAX_UPLOAD_MB} MB local limit.")
         dest = self.allocate_upload_path(suffix)
         dest.write_bytes(raw_bytes)
         return self.activate_upload_file(dest, clean_name, act=act)
