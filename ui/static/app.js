@@ -984,15 +984,26 @@
     state.act4View = view;
     updateControlButtons();
     if (view === "benchmarks") {
-      if (browserCamera?.running) browserCamera.setPaused(true);
+      if (browserCamera?.running) {
+        browserCamera.setPaused(true);
+      } else if (isLiveCameraActive()) {
+        try {
+          await postJson("/api/pause", { paused: true });
+        } catch {
+          /* ignore */
+        }
+      }
       renderResults();
       return;
     }
     if (hasUploadedClip()) {
       await requestSource({ mode: "uploaded_stress" });
     } else if (isLiveCameraActive()) {
-      if (browserCamera?.running) browserCamera.setPaused(false);
-      await requestSource({ mode: "live_stress", camera_source: "browser" });
+      const camSource = state.server?.camera_source || state.cameraBackend || "browser";
+      if (camSource === "browser" && browserCamera?.running) {
+        browserCamera.setPaused(false);
+      }
+      await requestSource({ mode: "live_stress", camera_source: camSource });
     } else {
       showFallbackForAct();
     }
@@ -1069,6 +1080,10 @@
     if (browserCamera?.running) {
       browserCamera.setPaused(false);
       await requestSource({ mode, variant: state.variant, camera_source: "browser" });
+      return;
+    }
+    if (state.server?.camera_started && state.server?.camera_source === "opencv") {
+      await requestSource({ mode, variant: state.variant, camera_source: "opencv" });
       return;
     }
     await startBrowserCamera(mode);
@@ -1947,7 +1962,7 @@
 
       els.clipCaption.textContent = server.simulate_deepfake
         ? "Simulated deepfake active: cardiac skin pulse stripped + decorrelated patch jitter injected."
-        : "Live M2 physiology score (POS+CHROM peak coherence, narrowband PLV, cross-ROI BPM sync & SNR).";
+        : "Webcam-calibrated physiology proxy (M2 coherence, narrowband PLV, BPM sync & SNR @ 0.50 gate; offline DFD model uses 51 features @ 0.65).";
     } else {
       const pct = Math.round(((det?.progress ?? 0) || 0) * 100);
       els.liveDetectCard.classList.remove("is-fake", "is-real", "is-low");
@@ -2373,10 +2388,11 @@
       return `Live ${Math.round(log.act1.bpm)} BPM`;
     }
     if (cardId === "m2") {
-      if (log.act2_real?.score != null && log.act2_sim_fake?.score != null) {
-        return `${Number(log.act2_real.score).toFixed(2)} vs ${Number(log.act2_sim_fake.score).toFixed(2)}`;
+      const liveEntry = log.act2_real || log.act2_uploaded;
+      if (liveEntry?.score != null && log.act2_sim_fake?.score != null) {
+        return `${Number(liveEntry.score).toFixed(2)} vs ${Number(log.act2_sim_fake.score).toFixed(2)}`;
       }
-      if (log.act2_real?.score != null) return `Live ${log.act2_real.verdict}`;
+      if (liveEntry?.score != null) return `Proxy ${liveEntry.verdict}`;
     }
     if (cardId === "m3" && log.act3?.right_score != null) {
       return log.act3.bypassed ? "Live BYPASS" : `Live ${Number(log.act3.right_score).toFixed(2)}`;
@@ -2422,10 +2438,11 @@
       const snr = log.act1.snr_db != null ? ` · ${log.act1.snr_db >= 0 ? "+" : ""}${Number(log.act1.snr_db).toFixed(1)} dB` : "";
       pills.push(`<span class="session-pill"><strong>Act 1</strong> ${Math.round(log.act1.bpm)} BPM${escapeHtml(snr)}</span>`);
     }
-    if (log.act2_real?.score != null || log.act2_sim_fake?.score != null) {
+    if (log.act2_real?.score != null || log.act2_uploaded?.score != null || log.act2_sim_fake?.score != null) {
       const realPart = log.act2_real ? `Real ${Number(log.act2_real.score).toFixed(2)} (${log.act2_real.verdict})` : "";
+      const upPart = log.act2_uploaded ? `Clip ${Number(log.act2_uploaded.score).toFixed(2)} (${log.act2_uploaded.verdict})` : "";
       const fakePart = log.act2_sim_fake ? `SimFake ${Number(log.act2_sim_fake.score).toFixed(2)} (${log.act2_sim_fake.verdict})` : "";
-      pills.push(`<span class="session-pill"><strong>Act 2</strong> ${escapeHtml([realPart, fakePart].filter(Boolean).join(" · "))}</span>`);
+      pills.push(`<span class="session-pill"><strong>Act 2</strong> ${escapeHtml([realPart, upPart, fakePart].filter(Boolean).join(" · "))}</span>`);
     }
     if (log.act3?.left_score != null && log.act3?.right_score != null) {
       pills.push(
@@ -2502,11 +2519,12 @@
       });
       els.detailSideCard.innerHTML = `
         <h4>M2 Published vs Your Session</h4>
-        <div class="detail-kv"><span>Published ROC-AUC</span><strong>${Number(m2.final?.auc ?? 0.6685).toFixed(4)}</strong></div>
+        <div class="detail-kv"><span>Published ROC-AUC (DFD, 0.65)</span><strong>${Number(m2.final?.auc ?? 0.6685).toFixed(4)}</strong></div>
         <div class="detail-kv"><span>Published accuracy</span><strong>${((m2.final?.accuracy ?? 0.623) * 100).toFixed(1)}%</strong></div>
-        <div class="detail-kv"><span>Your Real face score</span><strong>${log.act2_real?.score != null ? `${Number(log.act2_real.score).toFixed(2)} (${log.act2_real.verdict})` : "Not run yet"}</strong></div>
-        <div class="detail-kv"><span>Your Sim. Fake score</span><strong>${log.act2_sim_fake?.score != null ? `${Number(log.act2_sim_fake.score).toFixed(2)} (${log.act2_sim_fake.verdict})` : "Toggle in Act 2"}</strong></div>
-        <p class="detail-note">Combining multi-ROI coherence, narrowband Hilbert PLV, and spectral pivot features separates real skin perfusion from pulse-free fakes.</p>`;
+        <div class="detail-kv"><span>Your Real face (proxy, 0.50)</span><strong>${log.act2_real?.score != null ? `${Number(log.act2_real.score).toFixed(2)} (${log.act2_real.verdict})` : "Not run yet"}</strong></div>
+        ${log.act2_uploaded?.score != null ? `<div class="detail-kv"><span>Uploaded clip (proxy, 0.50)</span><strong>${Number(log.act2_uploaded.score).toFixed(2)} (${log.act2_uploaded.verdict})</strong></div>` : ""}
+        <div class="detail-kv"><span>Your Sim. Fake (proxy, 0.50)</span><strong>${log.act2_sim_fake?.score != null ? `${Number(log.act2_sim_fake.score).toFixed(2)} (${log.act2_sim_fake.verdict})` : "Toggle in Act 2"}</strong></div>
+        <p class="detail-note">The offline M2 benchmark runs a 51-feature LogisticRegression on DFD clips (0.65 gate); the live webcam view uses a 6-scalar physiology proxy (0.50 gate) built from those same coherence, PLV, and spectral features.</p>`;
       return;
     }
 
@@ -2559,8 +2577,15 @@
       <span><i class="legend-swatch" style="background:#d92d20"></i>Published FPR</span>
       ${liveSweep.length ? '<span><i class="legend-swatch" style="background:#d97706"></i>Live Session Score</span>' : ""}`;
     const winRows = windows.map((w) => `<div class="detail-kv"><span>Window ${w.sec}s</span><strong>AUC ${Number(w.auc).toFixed(3)}</strong></div>`).join("");
-    const sweepRows = liveSweep.length
-      ? liveSweep.map((row) => `<div class="detail-kv"><span>Live ${escapeHtml(row.label)}</span><strong>${row.snr_drop_db != null ? `ΔSNR -${Math.abs(row.snr_drop_db).toFixed(1)} dB` : `${row.psnr_db ?? "--"} dB`}</strong></div>`).join("")
+    const sweepByInput = log.act4_sweep_by_input || {};
+    const injSweep = Object.values(sweepByInput.injected || {}).sort((a, b) => b.kbps - a.kbps);
+    const sweepRows = (liveSweep.length || injSweep.length)
+      ? [
+          ...liveSweep.map((row) => `<div class="detail-kv"><span>Live ${escapeHtml(row.input_mode === "injected" ? "inj" : "raw")} · ${escapeHtml(row.label)}</span><strong>${row.snr_drop_db != null ? `ΔSNR -${Math.abs(row.snr_drop_db).toFixed(1)} dB` : `${row.psnr_db ?? "--"} dB`}</strong></div>`),
+          ...injSweep
+            .filter((row) => !liveSweep.some((r) => r.preset === row.preset && r.input_mode === "injected"))
+            .map((row) => `<div class="detail-kv"><span>Live inj · ${escapeHtml(row.label)}</span><strong>${row.snr_drop_db != null ? `ΔSNR -${Math.abs(row.snr_drop_db).toFixed(1)} dB` : `${row.psnr_db ?? "--"} dB`}</strong></div>`),
+        ].join("")
       : '<p class="detail-note">Switch to <strong>Live Stress</strong> to sweep 4M → 250k live on your webcam and plot your own degradation points here.</p>';
     els.detailSideCard.innerHTML = `
       <h4>Window &amp; Corneal Limits</h4>

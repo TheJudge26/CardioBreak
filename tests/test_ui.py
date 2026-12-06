@@ -1219,13 +1219,25 @@ class TestPreviewWorkerAndFastAPIWebSocket(unittest.TestCase):
                 self.assertEqual(worker._tracker_camera.window_sec, 6.0)
                 self.assertEqual(worker._live_detector.window_sec, 10.0)
 
-                # Act 4 stress window sweep updates both pulse tracker and M2 detector coherently
+                # Changing Act 4 stress window keeps Act 1-3 pulse_window_sec untouched,
+                # and entering/leaving live_stress applies stress_window_sec vs pulse_window_sec.
                 stress = client.post("/api/stress-config", json={"window_sec": 15.0})
                 self.assertEqual(stress.status_code, 200)
                 self.assertEqual(stress.json()["stress_config"]["window_sec"], 15.0)
-                self.assertEqual(stress.json()["pulse_window_sec"], 15.0)
+                self.assertEqual(stress.json()["pulse_window_sec"], 6.0)
                 self.assertEqual(worker._live_detector.window_sec, 15.0)
+                self.assertEqual(worker._tracker_camera.window_sec, 6.0)
+
+                # Inside live_stress, tracker uses stress window (15s) and sweeps cleanly
+                client.post("/api/source", json={"mode": "live_stress", "camera_source": "browser"})
                 self.assertEqual(worker._tracker_camera.window_sec, 15.0)
+                client.post("/api/stress-config", json={"window_sec": 10.0})
+                self.assertEqual(worker._tracker_camera.window_sec, 10.0)
+                self.assertEqual(worker.state()["pulse_window_sec"], 6.0)
+
+                # Returning to Act 1 camera restores Act 1's 6s pulse window
+                client.post("/api/source", json={"mode": "camera", "camera_source": "browser"})
+                self.assertEqual(worker._tracker_camera.window_sec, 6.0)
 
                 # Restart restores 15s pulse tracker and 10s M2 detector defaults
                 rst = client.post("/api/restart")
@@ -1235,6 +1247,134 @@ class TestPreviewWorkerAndFastAPIWebSocket(unittest.TestCase):
                 self.assertEqual(rst_state["stress_config"]["window_sec"], 10.0)
                 self.assertEqual(worker._tracker_camera.window_sec, 15.0)
                 self.assertEqual(worker._live_detector.window_sec, 10.0)
+
+    def test_step2_fixes_buffer_isolation_scorecard_spectrum_and_glob(self):
+        from ui.capture import PreviewWorker
+        from ui.live_analysis import LivePulseInjector, LiveRPPGTracker
+        from ui.prepare_demo import _locate_attacked
+
+        # 1) LiveRPPGTracker computes full-window FFT spectrum (resolving >5s peaks cleanly)
+        tracker = LiveRPPGTracker(window_sec=15.0, min_seconds=6.0, update_interval_sec=0.5, method="pos")
+        fps = 20.0
+        st = None
+        for idx in range(300):  # 15.0s
+            t = idx / fps
+            sig = 1.8 * np.sin(2.0 * np.pi * (82.0 / 60.0) * t)
+            # Competing weaker peak 8 BPM away (cannot be resolved in 5s/12-BPM tail, resolved in 15s)
+            comp = 0.9 * np.sin(2.0 * np.pi * (90.0 / 60.0) * t)
+            rgb = np.array([155.0, 128.0, 112.0]) + np.array([0.3, 1.0, 0.3]) * (sig + comp)
+            st = tracker.update(t, rgb)
+        assert st is not None
+        self.assertLessEqual(len(st["pulse_tail"]), 150)
+        self.assertIsNotNone(st["spectrum"]["peak_bpm"])
+        self.assertAlmostEqual(st["spectrum"]["peak_bpm"], 82.0, delta=2.5)
+
+        # 2) Variant B supports high target_bpm up to 180 BPM without 168 BPM clamping
+        inj = LivePulseInjector(variant="b", target_bpm=178.0, amplitude=1.4, seed=5)
+        frame = _make_synthetic_face_frame(160, 120)
+        landmarks = smooth_landmark_coordinates(build_mock_face_landmarks(), None)
+        hi_tracker = LiveRPPGTracker(window_sec=10.0, min_seconds=6.0, update_interval_sec=0.5, method="pos")
+        hi_state = None
+        for idx in range(160):
+            t = idx / 20.0
+            atk_bgr, _ = inj.inject_frame(frame, landmarks, timestamp_sec=t)
+            rgb = cv2.cvtColor(atk_bgr, cv2.COLOR_BGR2RGB)
+            rois = _extract_roi_rgb_means(rgb, landmarks, 160, 120, include_forehead=True, allow_partial=True)
+            valid = [v for v in rois.values() if np.all(np.isfinite(v))]
+            hi_state = hi_tracker.update(t, np.mean(np.asarray(valid), axis=0))
+        assert hi_state is not None
+        self.assertGreater(hi_state["bpm"], 170.0)
+
+        # 3) _locate_attacked must NOT match letter 'a' inside video stem onto a _b.mkv file
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            inj_dir = root / "injected"
+            inj_dir.mkdir()
+            (inj_dir / "01_02__talking_b.mkv").write_bytes(b"fake")
+            self.assertIsNone(_locate_attacked(inj_dir, "01_02__talking", "a"))
+            self.assertIsNotNone(_locate_attacked(inj_dir, "01_02__talking", "b"))
+
+            # 4) Switching Act 3/4 -> Act 1/2 resets live buffers and scorecard protects act1 & raw sweep
+            manifest = self._make_manifest(tmpdir)
+            mock_lm = _MockLandmarker()
+            with patch("ui.capture.create_face_landmarker", return_value=mock_lm), patch(
+                "ui.capture.mp", SimpleNamespace(Image=lambda **kw: kw, ImageFormat=SimpleNamespace(SRGB=1))
+            ):
+                worker = PreviewWorker(manifest, width=160, height=120, target_fps=20)
+                try:
+                    # Seed Act 1 measurement
+                    worker.set_act(1)
+                    worker._record_session_metrics(
+                        mode="camera",
+                        method_name="pos",
+                        sig_quality={"level": "good"},
+                        simulate_fake=False,
+                        clean_bpm=72.0,
+                        clean_snr=6.5,
+                        clean_det={"status": "ready", "score": 0.18, "verdict": "REAL"},
+                    )
+                    # Simulate deepfake in Act 2 must NOT overwrite Act 1 BPM
+                    worker.set_act(2)
+                    worker._record_session_metrics(
+                        mode="camera",
+                        method_name="pos",
+                        sig_quality={"level": "good"},
+                        simulate_fake=True,
+                        clean_bpm=148.0,
+                        clean_snr=-4.0,
+                        clean_det={"status": "ready", "score": 0.85, "verdict": "FAKE"},
+                    )
+                    # Uploaded clip in Act 2 records to act2_uploaded, not act2_real
+                    worker._record_session_metrics(
+                        mode="uploaded_clip",
+                        method_name="pos",
+                        sig_quality={"level": "good"},
+                        simulate_fake=False,
+                        clean_bpm=80.0,
+                        clean_snr=3.0,
+                        clean_det={"status": "ready", "score": 0.72, "verdict": "FAKE"},
+                    )
+                    # Act 4 raw vs injected sweep keeps raw in act4_sweep and tracks both in act4_sweep_by_input
+                    worker._record_session_metrics(
+                        mode="live_stress",
+                        method_name="pos",
+                        sig_quality={"level": "good"},
+                        clean_bpm=72.0,
+                        clean_snr=6.5,
+                        right_bpm=70.0,
+                        right_snr=2.0,
+                        stress_cfg={"preset": "500k", "kbps": 500, "label": "500k", "input_mode": "raw", "window_sec": 10.0},
+                        stress_psnr_db=28.0,
+                    )
+                    worker._record_session_metrics(
+                        mode="live_stress",
+                        method_name="pos",
+                        sig_quality={"level": "good"},
+                        clean_bpm=105.0,
+                        clean_snr=8.0,
+                        right_bpm=104.0,
+                        right_snr=5.0,
+                        stress_cfg={"preset": "500k", "kbps": 500, "label": "500k", "input_mode": "injected", "window_sec": 10.0},
+                        stress_psnr_db=29.0,
+                    )
+                    log = worker.state()["session_log"]
+                    self.assertEqual(log["act1"]["bpm"], 72.0)
+                    self.assertEqual(log["act2_real"]["verdict"], "REAL")
+                    self.assertEqual(log["act2_uploaded"]["verdict"], "FAKE")
+                    self.assertEqual(log["act4_sweep"]["500k"]["input_mode"], "raw")
+                    self.assertIn("500k", log["act4_sweep_by_input"]["injected"])
+
+                    # Returning from Act 3 live_attack -> Act 2 camera resets camera buffer cleanly
+                    worker.set_source({"mode": "live_attack", "camera_source": "browser", "variant": "b"})
+                    jpg = _encode_bgr_jpeg(frame)
+                    for i in range(10):
+                        worker.ingest_browser_frame(jpg, timestamp_sec=i / 20.0)
+                    self.assertGreater(len(worker._tracker_camera._buffer), 0)
+                    worker.set_source({"mode": "camera", "camera_source": "browser"})
+                    self.assertEqual(len(worker._tracker_camera._buffer), 0)
+                    self.assertEqual(len(worker._live_detector._buffer), 0)
+                finally:
+                    worker.stop()
 
 
 if __name__ == "__main__":

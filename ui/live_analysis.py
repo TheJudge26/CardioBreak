@@ -32,6 +32,7 @@ from pulse_attacker import (
     build_feathered_skin_alpha_maps,
 )
 from rppg_core import estimate_bpm_fft, extract_chrom, extract_pos, face_oval_indices
+from webcam_demo import RealtimeRPPGTracker
 
 
 def compute_cardiac_spectrum(
@@ -102,6 +103,58 @@ def compute_cardiac_spectrum(
         "peak_bpm": round(peak_bpm, 2),
         "snr_db": round(snr_db, 2),
     }
+
+
+class LiveRPPGTracker(RealtimeRPPGTracker):
+    """RealtimeRPPGTracker extension that preserves full-window FFT spectra."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.last_spectrum: dict[str, Any] = compute_cardiac_spectrum(None)
+
+    def reset(self) -> None:
+        """Reset sample buffers, BPM state, and cached full-window spectrum."""
+        super().reset()
+        self.last_spectrum = compute_cardiac_spectrum(None)
+
+    def update(self, timestamp_sec: float, mean_rgb: np.ndarray | None) -> dict[str, Any]:
+        """Update pulse tracker and attach the full-window cardiac FFT spectrum."""
+        prev_eval_ts = self._last_eval_ts
+        state = super().update(timestamp_sec, mean_rgb)
+        if self._last_eval_ts != prev_eval_ts and len(self._buffer) >= 32:
+            t_arr = np.asarray([item[0] for item in self._buffer], dtype=np.float64)
+            rgb_mat = np.asarray([item[1] for item in self._buffer], dtype=np.float64)
+            span_sec = float(t_arr[-1] - t_arr[0])
+            n_uniform = max(int(round(span_sec * self.target_fs)), 64)
+            t_uniform = np.linspace(t_arr[0], t_arr[-1], n_uniform, dtype=np.float64)
+            uniform_rgb = np.column_stack([
+                np.interp(t_uniform, t_arr, rgb_mat[:, c]) for c in range(3)
+            ])
+            try:
+                full_pulse = (
+                    extract_pos(uniform_rgb, fs=self.target_fs)
+                    if self.method == "pos"
+                    else extract_chrom(uniform_rgb, fs=self.target_fs)
+                )
+                self.last_spectrum = compute_cardiac_spectrum(full_pulse, fs=self.target_fs)
+            except ValueError:
+                pass
+        state["spectrum"] = dict(self.last_spectrum)
+        return state
+
+
+def compute_live_skin_alpha_maps(
+    frame_bgr: np.ndarray,
+    landmarks_norm: np.ndarray | None,
+) -> dict[str, np.ndarray] | None:
+    """Build feathered facial skin alpha maps once per frame for live simulation/injection."""
+    if landmarks_norm is None:
+        return None
+    h, w = frame_bgr.shape[:2]
+    lm = np.asarray(landmarks_norm, dtype=np.float64)
+    face_h = float(np.max(lm[:, 1]) - np.min(lm[:, 1])) * h if lm.ndim == 2 and len(lm) else float(h)
+    feather_sigma = max(1.5, min(5.0, face_h / 45.0))
+    return build_feathered_skin_alpha_maps(landmarks_norm, w, h, feather_sigma=feather_sigma)
 
 
 def evaluate_signal_quality(
@@ -187,7 +240,12 @@ def _narrowband_filter(sig: np.ndarray, fs: float, center_hz: float, half_bw_hz:
 
 
 class LiveDetectorAnalyzer:
-    """Sliding-window M2 multi-ROI feature analyzer calibrated for real webcams."""
+    """Webcam-calibrated 6-feature multi-ROI physiology proxy (0.50 gate).
+
+    Reuses ``deepfake_detector`` coherence, narrowband PLV, and spectral pivot
+    primitives over sliding live frames; distinct from the offline 51-feature
+    DFD LogisticRegression model (0.65 gate).
+    """
 
     def __init__(
         self,
@@ -561,7 +619,7 @@ class LivePulseInjector:
                 0.65 * np.sin(2.0 * np.pi * 0.10 * ts + self._hrv_p1)
                 + 0.35 * np.sin(2.0 * np.pi * 0.24 * ts + self._hrv_p2)
             )
-            inst_freq = float(np.clip(f0 + drift, 0.75, 2.8))
+            inst_freq = float(np.clip(f0 + drift, 0.70, 3.0))
             self._phase += 2.0 * np.pi * inst_freq * dt
         self._last_ts = ts
         return self._phase
@@ -573,6 +631,7 @@ class LivePulseInjector:
         timestamp_sec: float,
         *,
         display_boost: float = 1.0,
+        alpha_maps: dict[str, np.ndarray] | None = None,
     ) -> tuple[np.ndarray, np.ndarray, float | None]:
         """Inject synthetic pulse into measured frame and optionally boost a separate display preview."""
         if landmarks_norm is None:
@@ -580,9 +639,10 @@ class LivePulseInjector:
             return copied, copied.copy(), None
 
         h, w = frame_bgr.shape[:2]
-        alpha_maps = build_feathered_skin_alpha_maps(
-            landmarks_norm, w, h, feather_sigma=5.0
-        )
+        if alpha_maps is None:
+            alpha_maps = build_feathered_skin_alpha_maps(
+                landmarks_norm, w, h, feather_sigma=5.0
+            )
         skin_alpha = alpha_maps["skin_alpha"]
         # Exclude near-zero feathered halo & eye/mouth exclusion zones from TPDF dither noise.
         active_mask = skin_alpha > 0.08
@@ -691,18 +751,18 @@ class LiveDeepfakeSimulator:
         frame_bgr: np.ndarray,
         landmarks_norm: np.ndarray | None,
         timestamp_sec: float,
+        *,
+        alpha_maps: dict[str, np.ndarray] | None = None,
     ) -> np.ndarray:
         """Cancel real cardiac fluctuations on skin patches and inject decorrelated jitter."""
         if landmarks_norm is None:
             return frame_bgr.copy()
 
         h, w = frame_bgr.shape[:2]
-        lm = np.asarray(landmarks_norm, dtype=np.float64)
-        face_h = float(np.max(lm[:, 1]) - np.min(lm[:, 1])) * h if lm.ndim == 2 and len(lm) else float(h)
-        feather_sigma = max(1.5, min(5.0, face_h / 45.0))
-        alpha_maps = build_feathered_skin_alpha_maps(
-            landmarks_norm, w, h, feather_sigma=feather_sigma
-        )
+        if alpha_maps is None:
+            alpha_maps = compute_live_skin_alpha_maps(frame_bgr, landmarks_norm)
+            if alpha_maps is None:
+                return frame_bgr.copy()
         skin_alpha = alpha_maps["skin_alpha"]
         active_mask = skin_alpha > 0.08
         if not np.any(active_mask):

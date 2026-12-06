@@ -14,8 +14,6 @@ import uuid
 import cv2
 import numpy as np
 
-from webcam_demo import RealtimeRPPGTracker
-
 from . import config
 from .annotate import (
     compose_comparison,
@@ -28,8 +26,10 @@ from .live_analysis import (
     LiveDeepfakeSimulator,
     LiveDetectorAnalyzer,
     LivePulseInjector,
+    LiveRPPGTracker,
     apply_compression_stress,
     compute_cardiac_spectrum,
+    compute_live_skin_alpha_maps,
     evaluate_signal_quality,
 )
 from .manifest import DemoManifest
@@ -160,8 +160,8 @@ class PreviewWorker:
         self._camera_started = False
         self._camera_started_at = time.monotonic()
         self._camera_stopped_at = 0.0
-        self._tracker_camera: RealtimeRPPGTracker = self._new_tracker()
-        self._tracker_attacked: RealtimeRPPGTracker = self._new_tracker()
+        self._tracker_camera: LiveRPPGTracker = self._new_tracker()
+        self._tracker_attacked: LiveRPPGTracker = self._new_tracker()
         self._prev_camera: np.ndarray | None = None
 
         # Act 2 & Act 3 forensic analysis & attack configuration
@@ -198,6 +198,10 @@ class PreviewWorker:
 
     def is_shutting_down(self) -> bool:
         return self._shutdown.is_set()
+
+    def wait_tick(self, timeout: float = 0.03) -> bool:
+        """Wait up to ``timeout`` seconds, waking immediately on worker shutdown."""
+        return self._shutdown.wait(timeout)
 
     def stop(self) -> None:
         self._shutdown.set()
@@ -257,8 +261,10 @@ class PreviewWorker:
             "act1": None,
             "act2_real": None,
             "act2_sim_fake": None,
+            "act2_uploaded": None,
             "act3": None,
             "act4_sweep": {},
+            "act4_sweep_by_input": {"raw": {}, "injected": {}},
         }
 
     def _stress_config_dict(self) -> dict[str, Any]:
@@ -272,18 +278,33 @@ class PreviewWorker:
         }
 
     def _session_log_snapshot(self) -> dict[str, Any]:
+        by_input = self._session_log.get("act4_sweep_by_input") or {"raw": {}, "injected": {}}
         return {
             "act1": dict(self._session_log["act1"]) if self._session_log["act1"] else None,
             "act2_real": dict(self._session_log["act2_real"]) if self._session_log["act2_real"] else None,
             "act2_sim_fake": (
                 dict(self._session_log["act2_sim_fake"]) if self._session_log["act2_sim_fake"] else None
             ),
+            "act2_uploaded": (
+                dict(self._session_log["act2_uploaded"]) if self._session_log.get("act2_uploaded") else None
+            ),
             "act3": dict(self._session_log["act3"]) if self._session_log["act3"] else None,
             "act4_sweep": {k: dict(v) for k, v in self._session_log["act4_sweep"].items()},
+            "act4_sweep_by_input": {
+                "raw": {k: dict(v) for k, v in (by_input.get("raw") or {}).items()},
+                "injected": {k: dict(v) for k, v in (by_input.get("injected") or {}).items()},
+            },
         }
 
+    def _effective_tracker_window(self, mode: str | None = None) -> float:
+        """Return the active pulse window (Act 4 stress uses _stress_window_sec; Acts 1-3 use _pulse_window_sec)."""
+        active_mode = mode if mode is not None else (self._spec or {}).get("mode")
+        if active_mode in ("live_stress", "uploaded_stress"):
+            return self._stress_window_sec
+        return self._pulse_window_sec
+
     def set_pulse_window(self, window_sec: float) -> dict[str, Any]:
-        """Update the rolling rPPG pulse tracker window (6, 10, or 15 s) without altering M2 detector window."""
+        """Update the Acts 1-3 rolling rPPG pulse window (6, 10, or 15 s) without altering Act 4 settings."""
         w_val = float(window_sec)
         if w_val not in (6.0, 10.0, 15.0):
             raise ValueError(f"pulse window_sec must be 6, 10, or 15 (got {window_sec})")
@@ -292,7 +313,8 @@ class PreviewWorker:
             with self._lock:
                 prev_win = self._pulse_window_sec
                 self._pulse_window_sec = w_val
-                if w_val != prev_win:
+                active_mode = (self._spec or {}).get("mode")
+                if w_val != prev_win and active_mode not in ("live_stress", "uploaded_stress"):
                     self._tracker_camera = self._new_tracker(window_sec=w_val)
                     self._tracker_attacked = self._new_tracker(window_sec=w_val)
                     if self._tracker_left is not None:
@@ -337,23 +359,26 @@ class PreviewWorker:
                 if w_val is not None:
                     self._stress_window_sec = w_val
 
+                active_mode = (self._spec or {}).get("mode")
+                in_stress = active_mode in ("live_stress", "uploaded_stress")
+
                 if self._stress_window_sec != prev_window:
                     win = self._stress_window_sec
-                    self._pulse_window_sec = win
-                    self._tracker_camera = self._new_tracker(window_sec=win)
-                    self._tracker_attacked = self._new_tracker(window_sec=win)
+                    if in_stress:
+                        self._tracker_camera = self._new_tracker(window_sec=win)
+                        self._tracker_attacked = self._new_tracker(window_sec=win)
+                        if self._tracker_left is not None:
+                            min_s = self._tracker_left.min_seconds
+                            self._tracker_left = self._new_tracker(min_seconds=min_s, window_sec=win)
+                        if self._tracker_right is not None:
+                            min_s = self._tracker_right.min_seconds
+                            self._tracker_right = self._new_tracker(min_seconds=min_s, window_sec=win)
                     self._live_detector = LiveDetectorAnalyzer(
                         window_sec=win, min_seconds=6.0, update_interval_sec=1.0, gate=0.50
                     )
                     self._live_detector_attacked = LiveDetectorAnalyzer(
                         window_sec=win, min_seconds=6.0, update_interval_sec=1.0, gate=0.50
                     )
-                    if self._tracker_left is not None:
-                        min_s = self._tracker_left.min_seconds
-                        self._tracker_left = self._new_tracker(min_seconds=min_s, window_sec=win)
-                    if self._tracker_right is not None:
-                        min_s = self._tracker_right.min_seconds
-                        self._tracker_right = self._new_tracker(min_seconds=min_s, window_sec=win)
                     self._clip_detector_left = LiveDetectorAnalyzer(
                         window_sec=win,
                         min_seconds=self._clip_detector_left.min_seconds,
@@ -495,14 +520,9 @@ class PreviewWorker:
             "variant": self._live_injector.variant,
         }
 
-    def save_and_activate_upload(
-        self,
-        raw_bytes: bytes,
-        filename: str,
-        *,
-        act: int | None = None,
-    ) -> dict[str, Any]:
-        """Validate, store, and activate an uploaded local video clip."""
+    @staticmethod
+    def validate_upload_filename(filename: str) -> tuple[str, str]:
+        """Validate upload filename extension and return (clean_name, lowercase_suffix)."""
         clean_name = Path(filename or "").name.strip()
         suffix = Path(clean_name).suffix.lower()
         if not clean_name or suffix not in ALLOWED_UPLOAD_EXTENSIONS:
@@ -510,19 +530,24 @@ class PreviewWorker:
                 415,
                 f"Unsupported video format '{suffix or 'unknown'}'. Use .mp4, .avi, .mkv, or .mov.",
             )
-        if not raw_bytes:
-            raise UploadValidationError(400, "Uploaded file is empty.")
-        if len(raw_bytes) > MAX_UPLOAD_BYTES:
-            raise UploadValidationError(413, "Uploaded video exceeds the 150 MB local limit.")
+        return clean_name, suffix
 
+    def allocate_upload_path(self, suffix: str) -> Path:
+        """Allocate a safe UUID file path inside the worker's upload temp directory."""
         with self._lock:
             if self._upload_tempdir is None:
                 self._upload_tempdir = tempfile.TemporaryDirectory(prefix="cardiobreak_ui_")
             tempdir_name = self._upload_tempdir.name
-        dest = Path(tempdir_name) / f"{uuid.uuid4().hex}{suffix}"
-        dest.write_bytes(raw_bytes)
+        return Path(tempdir_name) / f"{uuid.uuid4().hex}{suffix}"
 
-        # Verify OpenCV can actually decode at least one frame before accepting.
+    def activate_upload_file(
+        self,
+        dest: Path,
+        clean_name: str,
+        *,
+        act: int | None = None,
+    ) -> dict[str, Any]:
+        """Verify an already-written video file via OpenCV and activate it as the stage source."""
         cap = cv2.VideoCapture(str(dest))
         try:
             if not cap.isOpened():
@@ -578,6 +603,23 @@ class PreviewWorker:
 
         spec = self._build_uploaded_spec(uploaded_info, target_act)
         return self.set_source(spec)
+
+    def save_and_activate_upload(
+        self,
+        raw_bytes: bytes,
+        filename: str,
+        *,
+        act: int | None = None,
+    ) -> dict[str, Any]:
+        """Validate, store, and activate an uploaded local video clip from memory bytes."""
+        clean_name, suffix = self.validate_upload_filename(filename)
+        if not raw_bytes:
+            raise UploadValidationError(400, "Uploaded file is empty.")
+        if len(raw_bytes) > MAX_UPLOAD_BYTES:
+            raise UploadValidationError(413, "Uploaded video exceeds the 150 MB local limit.")
+        dest = self.allocate_upload_path(suffix)
+        dest.write_bytes(raw_bytes)
+        return self.activate_upload_file(dest, clean_name, act=act)
 
     def clear_uploaded_video(self) -> dict[str, Any]:
         """Remove sticky uploaded clip and return to laptop camera or idle."""
@@ -680,6 +722,55 @@ class PreviewWorker:
                     self._state["live_attack"] = {**self._state["live_attack"], **full_cfg}
                 return dict(self._state)
 
+    def restart(self) -> dict[str, Any]:
+        """Reset all UI modes, trackers, buffers, and uploaded clips cleanly to Act 1 defaults."""
+        with self._analysis_lock:
+            with self._lock:
+                old_upload = self._uploaded_clip
+                self._uploaded_clip = None
+                self._active_act = 1
+                self._method = "pos"
+                self._pending_method = None
+                self._paused = False
+                self._pending_pause = None
+                self._simulate_deepfake = False
+                self._left_mode = "simulated_fake"
+                self._view_mode = "split"
+                self._live_injector.configure(
+                    variant="b", target_bpm=105.0, amplitude=1.8, visual_boost=1.0
+                )
+                self._live_injector.reset()
+                self._deepfake_sim.reset()
+                self._stress_preset = "500k"
+                self._stress_input = "raw"
+                self._stress_window_sec = 10.0
+                self._pulse_window_sec = 15.0
+                self._tracker_camera = self._new_tracker("pos", window_sec=15.0)
+                self._tracker_attacked = self._new_tracker("pos", window_sec=15.0)
+                self._live_detector = LiveDetectorAnalyzer(
+                    window_sec=10.0, min_seconds=6.0, update_interval_sec=1.0, gate=0.50
+                )
+                self._live_detector_attacked = LiveDetectorAnalyzer(
+                    window_sec=10.0, min_seconds=6.0, update_interval_sec=1.0, gate=0.50
+                )
+                self._last_psnr_db = None
+                self._last_stress_psnr_db = None
+                self._session_log = self._empty_session_log()
+                self._clip_held.clear()
+                cam_started = self._camera_started
+                cam_source = self._camera_source
+
+            if old_upload is not None:
+                try:
+                    Path(old_upload["path"]).unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+            selected = self.manifest.resolve(None, "camera") if cam_started else None
+            if selected is not None and cam_source:
+                selected["camera_source"] = cam_source
+            return self.set_source(selected)
+
     def set_source(self, spec: dict[str, Any] | None) -> dict[str, Any]:
         with self._analysis_lock:
             with self._lock:
@@ -687,13 +778,35 @@ class PreviewWorker:
                 normalized = dict(spec) if spec is not None else {"mode": "idle"}
                 mode = normalized.get("mode", "idle")
                 if mode in ("camera", "live_attack", "live_stress"):
+                    prev_mode = (self._spec or {}).get("mode")
                     cam_src = normalized.get("camera_source") or self._camera_source or "browser"
                     normalized["camera_source"] = cam_src
                     self._camera_source = cam_src
                     if mode == "live_attack" and normalized.get("variant") in ("a", "b", "c"):
                         self._live_injector.configure(variant=normalized["variant"])
+                    if mode != "camera" and self._simulate_deepfake:
+                        self._simulate_deepfake = False
+                    if prev_mode != mode:
+                        target_win = self._effective_tracker_window(mode)
+                        self._deepfake_sim.reset()
+                        self._tracker_camera = self._new_tracker(window_sec=target_win)
+                        self._tracker_attacked = self._new_tracker(window_sec=target_win)
+                        self._live_detector = LiveDetectorAnalyzer(
+                            window_sec=self._stress_window_sec,
+                            min_seconds=6.0,
+                            update_interval_sec=1.0,
+                            gate=0.50,
+                        )
+                        self._live_detector_attacked = LiveDetectorAnalyzer(
+                            window_sec=self._stress_window_sec,
+                            min_seconds=6.0,
+                            update_interval_sec=1.0,
+                            gate=0.50,
+                        )
+                        self._live_injector.reset()
+                        self._last_psnr_db = None
+                        self._last_stress_psnr_db = None
                     if cam_src == "browser":
-                        prev_mode = (self._spec or {}).get("mode")
                         # Release any open clip or OpenCV camera captures immediately for browser webcam.
                         self._close_captures()
                         self._close_camera()
@@ -702,16 +815,6 @@ class PreviewWorker:
                         self._paused = False
                         self._pending_source = None
                         self._clip_held.clear()
-                        if prev_mode != mode:
-                            self._deepfake_sim.reset()
-                            if mode in ("live_attack", "live_stress"):
-                                self._tracker_camera.reset()
-                                self._tracker_attacked.reset()
-                                self._live_detector.reset()
-                                self._live_detector_attacked.reset()
-                                self._live_injector.reset()
-                                self._last_psnr_db = None
-                                self._last_stress_psnr_db = None
                         default_title = (
                             "Live camera · M4 compression stress"
                             if mode == "live_stress"
@@ -799,9 +902,27 @@ class PreviewWorker:
             with self._lock:
                 self._pending_method = method
                 self._method = method
-                self._tracker_camera = self._new_tracker(method)
-                self._tracker_attacked = self._new_tracker(method)
+                active_win = self._effective_tracker_window()
+                self._tracker_camera = self._new_tracker(method, window_sec=active_win)
+                self._tracker_attacked = self._new_tracker(method, window_sec=active_win)
                 self._state["method"] = method
+                if self._paused:
+                    empty_spec = compute_cardiac_spectrum(None)
+                    self._state.update({
+                        "bpm": None,
+                        "snr_db": None,
+                        "buffer_sec": 0.0,
+                        "pulse_tail": [],
+                        "spectrum": empty_spec,
+                        "left_bpm": None,
+                        "right_bpm": None,
+                        "left_snr_db": None,
+                        "right_snr_db": None,
+                        "left_pulse": [],
+                        "right_pulse": [],
+                        "left_spectrum": empty_spec,
+                        "right_spectrum": empty_spec,
+                    })
                 return dict(self._state)
 
     def set_paused(self, paused: bool) -> dict[str, Any]:
@@ -1063,15 +1184,22 @@ class PreviewWorker:
         *,
         min_seconds: float = 6.0,
         window_sec: float | None = None,
-    ) -> RealtimeRPPGTracker:
-        win = float(window_sec if window_sec is not None else self._pulse_window_sec)
+    ) -> LiveRPPGTracker:
+        win = float(window_sec if window_sec is not None else self._effective_tracker_window())
         win = max(6.0, win)
-        return RealtimeRPPGTracker(
+        return LiveRPPGTracker(
             window_sec=win,
             min_seconds=min(min_seconds, win),
             update_interval_sec=0.5,
             method=method or self._method,
         )
+
+    @staticmethod
+    def _tracker_spectrum(tracker_state: dict[str, Any]) -> dict[str, Any]:
+        spec = tracker_state.get("spectrum")
+        if isinstance(spec, dict) and "power" in spec:
+            return spec
+        return compute_cardiac_spectrum(tracker_state.get("pulse_tail"), fs=30.0)
 
     def _ensure_landmarker(self) -> None:
         with self._mp_lock:
@@ -1104,9 +1232,10 @@ class PreviewWorker:
                 self._clip_held.clear()
                 if self._tracker_left is not None:
                     min_s = self._tracker_left.min_seconds
-                    self._tracker_left = self._new_tracker(method, min_seconds=min_s)
+                    active_win = self._effective_tracker_window()
+                    self._tracker_left = self._new_tracker(method, min_seconds=min_s, window_sec=active_win)
                     self._tracker_right = (
-                        self._new_tracker(method, min_seconds=min_s)
+                        self._new_tracker(method, min_seconds=min_s, window_sec=active_win)
                         if self._tracker_right is not None
                         else None
                     )
@@ -1173,7 +1302,8 @@ class PreviewWorker:
             is_short_upload = mode in ("uploaded_clip", "uploaded_attack", "uploaded_stress") and duration < 6.5
             tracker_min_sec = 4.0 if is_short_upload else 6.0
             det_min_sec = max(3.5, min(4.0, duration - 0.35)) if is_short_upload else 6.0
-            self._tracker_left = self._new_tracker(min_seconds=tracker_min_sec)
+            clip_win = self._effective_tracker_window(mode)
+            self._tracker_left = self._new_tracker(min_seconds=tracker_min_sec, window_sec=clip_win)
             self._clip_detector_left = LiveDetectorAnalyzer(
                 window_sec=self._stress_window_sec,
                 min_seconds=det_min_sec,
@@ -1195,7 +1325,7 @@ class PreviewWorker:
                 self._cap_left = capture
                 self._fps_left = fps
                 if mode in ("uploaded_attack", "uploaded_stress"):
-                    self._tracker_right = self._new_tracker(min_seconds=tracker_min_sec)
+                    self._tracker_right = self._new_tracker(min_seconds=tracker_min_sec, window_sec=clip_win)
                     self._live_injector.reset()
                     self._last_psnr_db = None
                     self._last_stress_psnr_db = None
@@ -1362,7 +1492,11 @@ class PreviewWorker:
         """Record live session telemetry into the Act 4 scorecard under lock."""
         with self._lock:
             if mode in ("camera", "uploaded_clip"):
-                if clean_bpm is not None:
+                if (
+                    clean_bpm is not None
+                    and not simulate_fake
+                    and (self._active_act == 1 or self._session_log["act1"] is None)
+                ):
                     self._session_log["act1"] = {
                         "bpm": clean_bpm,
                         "snr_db": clean_snr,
@@ -1380,6 +1514,8 @@ class PreviewWorker:
                     }
                     if simulate_fake:
                         self._session_log["act2_sim_fake"] = entry
+                    elif mode == "uploaded_clip":
+                        self._session_log["act2_uploaded"] = entry
                     else:
                         self._session_log["act2_real"] = entry
             elif mode in ("live_attack", "uploaded_attack"):
@@ -1410,7 +1546,7 @@ class PreviewWorker:
                         if (clean_snr is not None and right_snr is not None)
                         else None
                     )
-                    self._session_log["act4_sweep"][scfg["preset"]] = {
+                    row = {
                         "preset": scfg["preset"],
                         "kbps": scfg["kbps"],
                         "label": scfg["label"],
@@ -1430,6 +1566,13 @@ class PreviewWorker:
                         "window_sec": scfg["window_sec"],
                         "input_mode": scfg["input_mode"],
                     }
+                    input_key = "injected" if scfg["input_mode"] == "injected" else "raw"
+                    by_input = self._session_log.setdefault("act4_sweep_by_input", {"raw": {}, "injected": {}})
+                    by_input.setdefault(input_key, {})[scfg["preset"]] = row
+                    existing = self._session_log["act4_sweep"].get(scfg["preset"])
+                    if input_key == "raw" or not existing or existing.get("input_mode") != "raw":
+                        self._session_log["act4_sweep"][scfg["preset"]] = row
+            self._state["session_log"] = self._session_log_snapshot()
 
     def _process_live_camera_frame(
         self,
@@ -1504,8 +1647,11 @@ class PreviewWorker:
                     left_frame, stressed_frame, landmarks, landmarks, self.width, self.height
                 )
             elif live_attack:
+                shared_alpha = compute_live_skin_alpha_maps(frame, landmarks) if landmarks is not None else None
                 left_frame = (
-                    self._deepfake_sim.corrupt_frame(frame, landmarks, timestamp_sec)
+                    self._deepfake_sim.corrupt_frame(
+                        frame, landmarks, timestamp_sec, alpha_maps=shared_alpha
+                    )
                     if (left_mode == "simulated_fake" and landmarks is not None)
                     else frame
                 )
@@ -1524,7 +1670,11 @@ class PreviewWorker:
 
                 display_boost = 8.0 if view_mode == "boost" else 1.0
                 attacked_frame, display_right, frame_psnr = self._live_injector.inject_frame_with_preview(
-                    left_frame, landmarks, timestamp_sec, display_boost=display_boost
+                    left_frame,
+                    landmarks,
+                    timestamp_sec,
+                    display_boost=display_boost,
+                    alpha_maps=shared_alpha,
                 )
                 if frame_psnr is not None:
                     psnr_db = frame_psnr
@@ -1577,14 +1727,14 @@ class PreviewWorker:
         clean_bpm = _clean_number(tracker_state.get("bpm"), 2)
         clean_snr = _clean_number(tracker_state.get("snr_db"), 2)
         clean_tail = _tail(tracker_state.get("pulse_tail"))
-        clean_spec = compute_cardiac_spectrum(tracker_state.get("pulse_tail"), fs=30.0)
+        clean_spec = self._tracker_spectrum(tracker_state)
 
         dual_mode = live_attack or live_stress
         attacked_bpm = _clean_number(attacked_state.get("bpm"), 2) if dual_mode else None
         attacked_snr = _clean_number(attacked_state.get("snr_db"), 2) if dual_mode else None
         attacked_tail = _tail(attacked_state.get("pulse_tail")) if dual_mode else []
         attacked_spec = (
-            compute_cardiac_spectrum(attacked_state.get("pulse_tail"), fs=30.0)
+            self._tracker_spectrum(attacked_state)
             if dual_mode
             else compute_cardiac_spectrum(None)
         )
@@ -1773,7 +1923,7 @@ class PreviewWorker:
             bpm = _clean_number(tracker_state.get("bpm"), 2)
             snr = _clean_number(tracker_state.get("snr_db"), 2)
             tail = _tail(tracker_state.get("pulse_tail"))
-            spectrum = compute_cardiac_spectrum(tracker_state.get("pulse_tail"), fs=30.0)
+            spectrum = self._tracker_spectrum(tracker_state)
 
             # Hold last loop's telemetry on screen across short-clip EOF resets
             if bpm is not None:
@@ -1904,8 +2054,8 @@ class PreviewWorker:
             attacked_bpm = _clean_number(right_state.get("bpm"), 2)
             clean_tail = _tail(left_state.get("pulse_tail"))
             attacked_tail = _tail(right_state.get("pulse_tail"))
-            clean_spec = compute_cardiac_spectrum(left_state.get("pulse_tail"), fs=30.0)
-            attacked_spec = compute_cardiac_spectrum(right_state.get("pulse_tail"), fs=30.0)
+            clean_spec = self._tracker_spectrum(left_state)
+            attacked_spec = self._tracker_spectrum(right_state)
 
             if clean_bpm is not None or attacked_bpm is not None:
                 self._clip_held.update({
@@ -2069,8 +2219,8 @@ class PreviewWorker:
             stressed_snr = _clean_number(right_state.get("snr_db"), 2)
             clean_tail = _tail(left_state.get("pulse_tail"))
             stressed_tail = _tail(right_state.get("pulse_tail"))
-            clean_spec = compute_cardiac_spectrum(left_state.get("pulse_tail"), fs=30.0)
-            stressed_spec = compute_cardiac_spectrum(right_state.get("pulse_tail"), fs=30.0)
+            clean_spec = self._tracker_spectrum(left_state)
+            stressed_spec = self._tracker_spectrum(right_state)
 
             if clean_bpm is not None or stressed_bpm is not None:
                 self._clip_held.update({
@@ -2227,8 +2377,8 @@ class PreviewWorker:
             method_name = self._method
             paused_flag = self._paused
 
-        left_spec = compute_cardiac_spectrum(left_state.get("pulse_tail"), fs=30.0)
-        right_spec = compute_cardiac_spectrum(right_state.get("pulse_tail"), fs=30.0)
+        left_spec = self._tracker_spectrum(left_state)
+        right_spec = self._tracker_spectrum(right_state)
         state = {
             **self._idle_state(),
             "mode": "compare",
