@@ -27,6 +27,7 @@ CardioBreak/
 ├── pulse_attacker.py       # Step 3: Lossless FFV1 + TPDF synthetic pulse injector (Variants A/B/C)
 ├── forensics_benchmark.py  # Step 4: Corneal study, H.264/window sweeps, 1,000-iter CIs & plots
 ├── webcam_demo.py          # Interactive webcam & video-playlist rPPG viewer
+├── ui/                     # Local FastAPI + WebSocket Live Forensic Lab web console
 ├── Makefile                # Short presentation & workflow commands (`make help`)
 ├── requirements.txt        # Python dependencies
 ├── REPORT.md               # Complete experimental report, tables & Szeliski mapping
@@ -41,18 +42,19 @@ CardioBreak/
     ├── test_rppg_core.py            # Core rPPG validation & signal tests (44 tests)
     ├── test_deepfake_detector.py    # Detector & identity-splitting tests (15 tests)
     ├── test_pulse_attacker.py       # Adversarial TPDF, FFV1 & OOF attack tests (7 tests)
-    └── test_forensics_benchmark.py  # Benchmark, corneal, bitrate & demo UI tests (13 tests)
+    ├── test_forensics_benchmark.py  # Benchmark, corneal, bitrate & demo UI tests (13 tests)
+    └── test_ui.py                   # Live Forensic Lab API, WebSocket & DSP tests (29 tests)
 ```
 
 ---
 
 ## Quick Start (Local — No Datasets Required)
 
-> **Python Note:** `Python 3.12` is recommended for live webcam/video tracking (`mediapipe`); all `79` offline tests mock MediaPipe calls and also run cleanly on `Python 3.14`.
+> **Python Note:** `Python 3.12` is recommended for live webcam/video tracking (`mediapipe`); all `108` offline tests mock MediaPipe calls and also run cleanly on `Python 3.14`.
 
 ### 1. Set Up Environment
-```bash
-# Option A: Using uv (recommended for Python 3.12 on Windows)
+```powershell
+# Option A: Using uv (recommended for Python 3.12 on Windows; `.venv` has no pip by default)
 uv venv .venv --python 3.12
 uv pip install --python .venv/Scripts/python.exe -r requirements.txt
 
@@ -63,11 +65,11 @@ pip install -r requirements.txt
 ```
 
 ### 2. Run Live Camera Web UI, OpenCV Monitor, or Offline Tests
-```bash
+```powershell
 # Local real-time laptop-camera web UI (http://localhost:8000)
 # Uses browser getUserMedia over local WebSocket — works on Windows, WSL2, macOS & Linux
 make ui
-# or: .venv/bin/python -m ui
+# or Windows: .venv\Scripts\python.exe -m ui  |  Linux/macOS: .venv/bin/python -m ui
 
 # Classic OpenCV webcam heart-rate monitor (uses .venv automatically if present)
 make webcam
@@ -174,7 +176,7 @@ Run `make help` anytime to see every shortcut defined in [Makefile](Makefile):
 | `make detector` | Run 5-fold identity-disjoint deepfake detector | `MAX_PAIRS=80`, reuses `m2_roi_signals` |
 | `make attack` | Run adversarial pulse injection bypass test | `MAX_CLIPS=2` (`MAX_CLIPS=36` for all) |
 | `make benchmark` | Run corneal, bitrate, window sweeps & plot generation | Saves locally under `cache/` & `figures/` |
-| `make test` | Run all `79` offline tests (`ResourceWarning` = error) | No datasets needed |
+| `make test` | Run all `108` offline tests (`ResourceWarning` = error) | No datasets needed |
 | `make test-fast` | Run `13` benchmark & live demo UI tests (`~20s`) | Quick check |
 | `make clean` | Clean local `__pycache__`, `cache/`, local test `.mkv`s | Never touches `G:` |
 

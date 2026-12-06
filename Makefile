@@ -9,7 +9,7 @@
 #   make demo       -> Stream attacked deepfake playlist with < Prev / Next >
 #   make results    -> Print saved Colab metrics cleanly in the terminal
 #   make figures    -> Open the 5 saved PNG charts in File Explorer
-#   make test       -> Run all 79 offline tests
+#   make test       -> Run all 108 offline tests
 #
 # Overriding settings from the terminal:
 #   make demo METHOD=chrom
@@ -60,7 +60,7 @@ help:
 	@echo "  make detector    Run deepfake detector using cached Drive ROI signals"
 	@echo "  make attack      Run quick adversarial pulse attack on MAX_CLIPS=$(MAX_CLIPS) clips"
 	@echo "  make benchmark   Run full stress-test benchmark pipeline (corneal/bitrate/window)"
-	@echo "  make test        Run all 79 offline unit and integration tests"
+	@echo "  make test        Run all 108 offline unit and integration tests"
 	@echo "  make test-fast   Run the 13 fast benchmark + demo UI tests (~20s)"
 	@echo "  make clean       Remove local __pycache__ and temporary local cache files"
 	@echo ""
@@ -146,7 +146,7 @@ benchmark:
 # 5. TESTING & MAINTENANCE
 # ----------------------------------------------------------------------------
 
-# Runs all 79 offline unit and integration tests (no datasets or camera needed).
+# Runs all 108 offline unit and integration tests (no datasets or camera needed).
 # Treats any Python ResourceWarning as a hard failure to catch unclosed files/videos.
 test:
 	"$(PYTHON)" -W error::ResourceWarning -m unittest discover -s tests -v
