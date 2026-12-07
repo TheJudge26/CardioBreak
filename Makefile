@@ -12,7 +12,8 @@
 #   make demo       -> Stream attacked deepfake playlist with < Prev / Next >
 #   make results    -> Print saved Colab metrics cleanly in the terminal
 #   make figures    -> Open the 5 saved PNG charts in File Explorer
-#   make test       -> Run all 137 offline tests (ResourceWarning/FutureWarning = error)
+#   make test       -> Run all 139 offline tests (ResourceWarning/FutureWarning = error)
+#   make test-ui    -> Verify all 43 UI/API/pipeline tests (all Python warnings = error)
 #   make test-h264  -> Verify real H.264 playback, telemetry & temporary-file cleanup
 #
 # Overriding settings from the terminal:
@@ -45,7 +46,7 @@ UI_ARGS    ?=
 .DEFAULT_GOAL := help
 
 .PHONY: help check-drive prepare ui webcam demo compare ubfc rppg-clip detector attack benchmark \
-        results figures test test-fast test-h264 clean
+        results figures test test-ui test-fast test-h264 clean
 
 # ----------------------------------------------------------------------------
 # 1. HELP MENU
@@ -68,7 +69,8 @@ help:
 	@echo "  make detector    Run deepfake detector using cached Drive ROI signals"
 	@echo "  make attack      Run quick adversarial pulse attack on MAX_CLIPS=$(MAX_CLIPS) clips"
 	@echo "  make benchmark   Run full stress-test benchmark pipeline (corneal/bitrate/window)"
-	@echo "  make test        Run all 137 offline tests (ResourceWarning/FutureWarning = error)"
+	@echo "  make test        Run all 139 offline tests (ResourceWarning/FutureWarning = error)"
+	@echo "  make test-ui     Run all 43 UI, API and frame pipeline tests (warnings = error)"
 	@echo "  make test-fast   Run the 13 fast benchmark + demo UI tests (~20s)"
 	@echo "  make test-h264   Run 6 focused H.264 playback, telemetry and cleanup checks"
 	@echo "  make clean       Remove local __pycache__ and temporary local cache files"
@@ -94,6 +96,8 @@ prepare: check-drive
 
 # Launches the local FastAPI + browser getUserMedia real-time camera web console.
 # Works across Windows, WSL2, macOS, and Linux at http://localhost:8000.
+# PreviewWorker owns source/capture lifecycle; camera_pipeline and clip_pipeline
+# handle per-frame analysis and rendering using the worker's existing locks.
 # Act 4 offers Fast JPEG Sim for camera/uploads and async Real H.264 yuv420p
 # pre-encoding for uploaded clips; the live camera path remains at 24 FPS.
 ui:
@@ -175,11 +179,16 @@ benchmark: check-drive
 # 5. TESTING & MAINTENANCE
 # ----------------------------------------------------------------------------
 
-# Runs all 137 offline unit and integration tests (no datasets or camera needed).
+# Runs all 139 offline unit and integration tests (no datasets or camera needed).
 # Treats ResourceWarning and FutureWarning as errors to catch unclosed resources
 # and deprecated APIs such as SVC(probability=True).
 test:
 	"$(PYTHON)" -W error::ResourceWarning -W error::FutureWarning -m unittest discover -s tests -v
+
+# Exercises the worker API, camera/clip pipelines, stale-frame protection,
+# WebSocket/MJPEG streams, trained scoring, and real H.264 playback/cleanup.
+test-ui:
+	"$(PYTHON)" -W error -m unittest tests.test_ui -v
 
 # Quick test suite: runs only the 13 benchmark + live demo UI tests (~20s).
 test-fast:

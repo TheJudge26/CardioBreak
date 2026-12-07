@@ -1235,6 +1235,106 @@ class TestPreviewWorkerAndFastAPIWebSocket(unittest.TestCase):
 
                 self.assertEqual(errors, [])
 
+    def test_camera_frame_finishing_after_stop_cannot_repopulate_state_or_buffers(self):
+        from ui.capture import PreviewWorker
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            manifest = self._make_manifest(tmpdir)
+            frame_jpg = _encode_bgr_jpeg(_make_synthetic_face_frame(160, 120))
+            for mode in ("camera", "live_attack", "live_stress"):
+                with self.subTest(mode=mode), patch(
+                    "ui.capture.create_face_landmarker", return_value=_MockLandmarker()
+                ), patch("ui.capture.mp", SimpleNamespace(Image=lambda **kw: kw, ImageFormat=SimpleNamespace(SRGB=1))):
+                    worker = PreviewWorker(manifest, width=160, height=120, target_fps=20)
+                    try:
+                        worker.set_source({"mode": mode, "camera_source": "browser"})
+                        detect = worker._detect
+                        old_gen = worker._source_gen
+
+                        def stop_after_detection(frame, previous):
+                            result = detect(frame, previous)
+                            # Model a stop arriving while detection runs outside the analysis lock.
+                            worker.stop_camera()
+                            return result
+
+                        with patch.object(worker, "_detect", side_effect=stop_after_detection):
+                            state = worker.ingest_browser_frame(frame_jpg, timestamp_sec=0.1)
+
+                        self.assertGreater(worker._source_gen, old_gen)
+                        self.assertEqual(state["mode"], "idle")
+                        self.assertFalse(state["camera_started"])
+                        self.assertIsNone(worker._prev_camera)
+                        for analyzer in (worker._tracker_camera, worker._tracker_attacked,
+                                         worker._live_detector, worker._live_detector_attacked):
+                            self.assertEqual(len(analyzer._buffer), 0)
+                        jpeg, _, sequence = worker.snapshot()
+                        self.assertIsNone(jpeg)
+                        self.assertEqual(sequence, 0)
+                    finally:
+                        worker.stop()
+
+    def test_clip_frame_finishing_after_source_switch_cannot_publish_or_update_buffers(self):
+        from ui.capture import PreviewWorker
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            manifest = self._make_manifest(tmpdir)
+            clip_path = Path(tmpdir) / "pipeline_switch.avi"
+            writer = cv2.VideoWriter(str(clip_path), cv2.VideoWriter_fourcc(*"MJPG"), 15.0, (160, 120))
+            try:
+                frame = _make_synthetic_face_frame(160, 120)
+                for _ in range(30):
+                    writer.write(frame)
+            finally:
+                writer.release()
+
+            modes = {
+                "uploaded_clip": "_process_single",
+                "uploaded_attack": "_process_uploaded_attack",
+                "uploaded_stress": "_process_uploaded_stress",
+                "compare": "_process_compare",
+            }
+            for mode, method in modes.items():
+                with self.subTest(mode=mode), patch(
+                    "ui.capture.create_face_landmarker", return_value=_MockLandmarker()
+                ), patch("ui.capture.mp", SimpleNamespace(Image=lambda **kw: kw, ImageFormat=SimpleNamespace(SRGB=1))):
+                    worker = PreviewWorker(manifest, width=160, height=120, target_fps=20)
+                    try:
+                        worker.set_source({
+                            "mode": mode, "path": str(clip_path), "duration_sec": 2.0,
+                            "left_path": str(clip_path), "right_path": str(clip_path),
+                        })
+                        worker._apply_pending()
+                        captures = (worker._cap_left, worker._cap_right)
+                        trackers = (worker._tracker_left, worker._tracker_right,
+                                    worker._clip_detector_left, worker._clip_detector_right)
+                        detect = worker._detect
+                        old_gen = worker._source_gen
+
+                        def switch_after_detection(frame, previous):
+                            result = detect(frame, previous)
+                            worker.set_source({"mode": "camera", "camera_source": "browser"})
+                            return result
+
+                        with patch.object(worker, "_detect", side_effect=switch_after_detection):
+                            self.assertTrue(getattr(worker, method)())
+
+                        self.assertGreater(worker._source_gen, old_gen)
+                        self.assertEqual(worker.state()["mode"], "camera")
+                        self.assertIsNone(worker._cap_left)
+                        self.assertIsNone(worker._cap_right)
+                        for capture in captures:
+                            if capture is not None:
+                                self.assertFalse(capture.isOpened())
+                        for analyzer in trackers:
+                            if analyzer is not None:
+                                self.assertEqual(len(analyzer._buffer), 0)
+                        self.assertEqual(worker._clip_held, {})
+                        jpeg, _, sequence = worker.snapshot()
+                        self.assertIsNone(jpeg)
+                        self.assertEqual(sequence, 0)
+                    finally:
+                        worker.stop()
+
     def test_switching_from_uploaded_clip_to_browser_camera_closes_capture_and_skips_contention(self):
         from ui.capture import PreviewWorker
 
