@@ -7,11 +7,12 @@
 #   make help       -> Show this menu of commands
 #   make prepare    -> Copy Drive clips & figures into demo_assets/ for `make ui`
 #   make ui         -> Launch the Live Forensic Lab web UI (http://localhost:8000)
+#   make ui UI_ARGS="--no-browser --port 8001" -> Override console CLI options
 #   make webcam     -> Open live webcam heart-rate monitor
 #   make demo       -> Stream attacked deepfake playlist with < Prev / Next >
 #   make results    -> Print saved Colab metrics cleanly in the terminal
 #   make figures    -> Open the 5 saved PNG charts in File Explorer
-#   make test       -> Run all 131 offline tests
+#   make test       -> Run all 137 offline tests (ResourceWarning/FutureWarning = error)
 #   make test-h264  -> Verify real H.264 playback, telemetry & temporary-file cleanup
 #
 # Overriding settings from the terminal:
@@ -38,6 +39,7 @@ WINDOW     ?= 10
 CLIP       ?= 6-gt
 MAX_PAIRS  ?= 80
 MAX_CLIPS  ?= 2
+UI_ARGS    ?=
 
 # Set `make` with no arguments to show the help menu instead of running heavy code.
 .DEFAULT_GOAL := help
@@ -54,6 +56,7 @@ help:
 	@echo "CardioBreak - Available Commands:"
 	@echo "  make prepare     Prepare clips, figures, metrics manifest & available DFD weights"
 	@echo "  make ui          Launch local live-camera web UI (http://localhost:8000)"
+	@echo "                   Optional: UI_ARGS='--no-browser --port 8001'"
 	@echo "                   Act 4 Codec: Fast JPEG Sim or Real H.264 yuv420p (uploads)"
 	@echo "  make webcam      Start live webcam heart-rate monitor (POS/CHROM + Open button)"
 	@echo "  make demo        Stream the 9 attacked deepfake samples with Prev/Next buttons"
@@ -65,7 +68,7 @@ help:
 	@echo "  make detector    Run deepfake detector using cached Drive ROI signals"
 	@echo "  make attack      Run quick adversarial pulse attack on MAX_CLIPS=$(MAX_CLIPS) clips"
 	@echo "  make benchmark   Run full stress-test benchmark pipeline (corneal/bitrate/window)"
-	@echo "  make test        Run all 131 offline unit and integration tests"
+	@echo "  make test        Run all 137 offline tests (ResourceWarning/FutureWarning = error)"
 	@echo "  make test-fast   Run the 13 fast benchmark + demo UI tests (~20s)"
 	@echo "  make test-h264   Run 6 focused H.264 playback, telemetry and cleanup checks"
 	@echo "  make clean       Remove local __pycache__ and temporary local cache files"
@@ -94,7 +97,7 @@ prepare: check-drive
 # Act 4 offers Fast JPEG Sim for camera/uploads and async Real H.264 yuv420p
 # pre-encoding for uploaded clips; the live camera path remains at 24 FPS.
 ui:
-	"$(PYTHON)" -m ui --model "$(MODEL)"
+	"$(PYTHON)" -m ui --model "$(MODEL)" $(UI_ARGS)
 
 # Starts your computer webcam and extracts your live heart rate in BPM.
 # Window controls: 'Mode' (or 'm') switches POS/CHROM, 'Open' (or 'o') picks a
@@ -150,6 +153,8 @@ rppg-clip: check-drive
 
 # Step 2: Evaluates the 5-fold identity-disjoint deepfake detector across
 # Coherence, Coherence+PLV, and Coherence+PLV+MultiBandPivot features.
+# SVM probabilities use explicit sigmoid calibration; fold_classifiers records
+# reduced calibration folds or the logistic fallback on tiny training splits.
 # Reuses cached ROI signals from Drive and writes output to cache/detector_results.json.
 detector: check-drive
 	"$(PYTHON)" -c "from deepfake_detector import run_deepfake_detector; run_deepfake_detector(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', model_path=r'$(MODEL)', cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', results_path='cache/detector_results.json', max_pairs=$(MAX_PAIRS))"
@@ -170,10 +175,11 @@ benchmark: check-drive
 # 5. TESTING & MAINTENANCE
 # ----------------------------------------------------------------------------
 
-# Runs all 131 offline unit and integration tests (no datasets or camera needed).
-# Treats any Python ResourceWarning as a hard failure to catch unclosed files/videos.
+# Runs all 137 offline unit and integration tests (no datasets or camera needed).
+# Treats ResourceWarning and FutureWarning as errors to catch unclosed resources
+# and deprecated APIs such as SVC(probability=True).
 test:
-	"$(PYTHON)" -W error::ResourceWarning -m unittest discover -s tests -v
+	"$(PYTHON)" -W error::ResourceWarning -W error::FutureWarning -m unittest discover -s tests -v
 
 # Quick test suite: runs only the 13 benchmark + live demo UI tests (~20s).
 test-fast:

@@ -44,7 +44,7 @@ CardioBreak/
 └── tests/
     ├── __init__.py
     ├── test_rppg_core.py            # Core rPPG signals, portable caches & tracker lifecycle (52 tests)
-    ├── test_deepfake_detector.py    # Detector, portable weights & identity splits (18 tests)
+    ├── test_deepfake_detector.py    # Detector, SVM calibration, portable weights & splits (24 tests)
     ├── test_pulse_attacker.py       # Adversarial TPDF, FFV1 & OOF attack tests (7 tests)
     ├── test_forensics_benchmark.py  # Benchmark, corneal, bitrate & demo UI tests (13 tests)
     └── test_ui.py                   # Live Forensic Lab API, WebSocket, DSP & H.264 tests (41 tests)
@@ -54,7 +54,7 @@ CardioBreak/
 
 ## Quick Start (Local — No Datasets Required)
 
-> **Python Note:** The project's `.venv` uses `Python 3.12` for MediaPipe and the FastAPI/Uvicorn console. The `131` offline tests mock MediaPipe calls and require no datasets or camera. Codec tests use the real FFmpeg executable bundled with `imageio-ffmpeg`.
+> **Python Note:** The project's `.venv` uses `Python 3.12` for MediaPipe and the FastAPI/Uvicorn console. The `137` offline tests mock MediaPipe calls and require no datasets or camera. Codec tests use the real FFmpeg executable bundled with `imageio-ffmpeg`. `make test` treats both `ResourceWarning` and `FutureWarning` as errors. Current Starlette test clients use `httpx2`; requirements also retain `httpx` for older FastAPI/Starlette versions.
 
 ### 1. Set Up Environment
 ```powershell
@@ -79,6 +79,8 @@ make prepare
 # Local real-time Live Forensic Lab web console (http://localhost:8000)
 # Works even without demo_assets/ using your live webcam or uploaded local video clips
 make ui
+# Optional CLI overrides (also useful for automated HTTP smoke checks):
+make ui UI_ARGS="--no-browser --port 8001"
 # or Windows: .venv\Scripts\python.exe -m ui  |  Linux/macOS: .venv/bin/python -m ui
 
 # Classic OpenCV webcam heart-rate monitor (uses .venv automatically if present)
@@ -87,7 +89,7 @@ make webcam
 
 # Run all offline tests (no datasets or camera required)
 make test
-# or Windows: .venv\Scripts\python.exe -W error::ResourceWarning -m unittest discover -s tests -v
+# or Windows: .venv\Scripts\python.exe -W error::ResourceWarning -W error::FutureWarning -m unittest discover -s tests -v
 ```
 
 `make prepare` reads the mounted `CardioBreak_Data` folder and copies up to two matched real/fake clip pairs plus available attacked variants into `demo_assets/clips/`, copies the published PNG charts into `demo_assets/figures/`, and writes asset paths and normalized M1–M4 metrics to `demo_assets/manifest.json`. It also copies available portable detector weights into `demo_assets/models/dfd_detector.json` and downloads the Face Landmarker model if missing. This local pack lets you disconnect Drive before presenting. The generated pack stays out of Git; the report's five published charts are kept separately in `docs/figures/`.
@@ -142,6 +144,14 @@ To copy another exported model or rebuild it from cached DFD traces:
 ```
 
 `--export-detector` performs identity-disjoint validation before the final fit and uses only matching v2 DFD caches. It skips legacy v1 caches and UBFC traces without rewriting them. Saved M2 metrics alone do not contain trained coefficients; rebuilding requires ROI traces. `--no-copy` validates an existing model without copying it and cannot be combined with `--export-detector`.
+
+### SVM Probability Calibration
+
+Offline RBF and linear SVM training uses `StandardScaler` followed by `CalibratedClassifierCV(estimator=SVC(...), cv=3, method="sigmoid", ensemble=False)`. This replaces the deprecated `SVC(probability=True)` option on scikit-learn `1.9+`. The existing SVM model aliases remain supported. Older calibrator signatures select the supported `estimator`/`base_estimator` keyword; signatures without `ensemble` use their supported default.
+
+The calibration fold count is chosen from each identity-disjoint training fold: three when each class has at least three windows, or two when the minority count is two. With only one minority-class window, the fold uses the existing balanced logistic model (`C=0.2`), because held-out SVM calibration cannot fit that sample. Results include `fold_classifiers` with the actual classifier, calibration method/fold count, and any fallback reason. Held-out evaluation identities are excluded from fitting and calibration.
+
+Fresh SVM runs can produce different probabilities and metrics from the former libsvm calibration. The published logistic-regression results and the exported DFD JSON model retain their existing values. The test suite checks calibrated probabilities, small splits, repeatability, and the older-signature fallback with `FutureWarning` treated as an error. The full `137`-test suite also passes with `PYTHONWARNINGS=error`, treating every Python warning as an error.
 
 ### Interactive Viewer Controls (`webcam_demo.py`)
 Inside the viewer window, you can use either mouse clicks or keyboard shortcuts:
@@ -259,7 +269,7 @@ Run `make help` anytime to see every shortcut defined in [Makefile](Makefile):
 |---|---|---|
 | `make help` | Show available commands in terminal | Default goal |
 | `make prepare` | Prepare clip pairs, PNG figures, metrics manifest & available DFD JSON weights | `DRIVE_DATA="G:/My Drive/CardioBreak_Data"` |
-| `make ui` | Launch local real-time laptop-camera web UI (`http://localhost:8000`) | Uses browser `getUserMedia` + WebSocket |
+| `make ui` | Launch local real-time laptop-camera web UI (`http://localhost:8000`) | Browser `getUserMedia` + WebSocket; `UI_ARGS="--no-browser --port 8001"` overrides CLI options |
 | `make webcam` | Live webcam BPM monitor | `METHOD=pos` (`chrom`), `WINDOW=10` |
 | `make demo` | Stream all 9 attacked deepfake samples | `DRIVE_DATA="G:/My Drive/CardioBreak_Data"` |
 | `make compare` | Side-by-side playlist: original fake vs. injected fake | Toggle via `Next >` (`n`) |
@@ -270,7 +280,7 @@ Run `make help` anytime to see every shortcut defined in [Makefile](Makefile):
 | `make detector` | Run 5-fold identity-disjoint deepfake detector | `MAX_PAIRS=80`, reuses `m2_roi_signals` |
 | `make attack` | Run adversarial pulse injection bypass test | `MAX_CLIPS=2` (`MAX_CLIPS=36` for all) |
 | `make benchmark` | Run corneal, bitrate, window sweeps & plot generation | Saves locally under `cache/` & `figures/` |
-| `make test` | Run all `131` offline tests (`ResourceWarning` = error) | No datasets needed |
+| `make test` | Run all `137` offline tests (`ResourceWarning` / `FutureWarning` = error) | No datasets needed |
 | `make test-fast` | Run `13` benchmark & live demo UI tests (`~20s`) | Quick check |
 | `make test-h264` | Run `6` focused real H.264, playback, cleanup & cancellation checks | Uses bundled FFmpeg; no datasets needed |
 | `make clean` | Clean local `__pycache__`, `cache/`, local test `.mkv`s | Never touches `G:` |
@@ -279,7 +289,7 @@ Run `make help` anytime to see every shortcut defined in [Makefile](Makefile):
 ```powershell
 python webcam_demo.py --video "path/to/video_or_folder" --method pos --loop
 python webcam_demo.py --video clip1.mp4 clip2.mkv
-python -W error::ResourceWarning -m unittest discover -s tests -v
+python -W error::ResourceWarning -W error::FutureWarning -m unittest discover -s tests -v
 ```
 
 ---
