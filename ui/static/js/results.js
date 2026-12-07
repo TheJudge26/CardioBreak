@@ -30,7 +30,7 @@ function cardLiveBadge(cardId) {
     if (liveEntry?.score != null && log.act2_sim_fake?.score != null) {
       return `${Number(liveEntry.score).toFixed(2)} vs ${Number(log.act2_sim_fake.score).toFixed(2)}`;
     }
-    if (liveEntry?.score != null) return `Proxy ${liveEntry.verdict}`;
+    if (liveEntry?.score != null) return `${liveEntry.scoring_mode === "trained_dfd" ? "DFD" : "Proxy"} ${liveEntry.verdict}`;
   }
   if (cardId === "m3" && log.act3?.right_score != null) {
     return log.act3.bypassed ? "Live BYPASS" : `Live ${Number(log.act3.right_score).toFixed(2)}`;
@@ -130,6 +130,7 @@ function renderM1Detail(m1, log) {
 }
 
 function renderM2Detail(m2, log) {
+  const modelLabel = (entry) => `${entry?.scoring_mode === "trained_dfd" ? "DFD" : "proxy"}, ${Number(entry?.gate ?? 0.50).toFixed(2)}`;
   const ablation = (m2.ablation || []).map((item) => ({
     label: item.label,
     shortLabel: shortAblation(item.label),
@@ -150,10 +151,10 @@ function renderM2Detail(m2, log) {
     <h4>M2 Published vs Your Session</h4>
     <div class="detail-kv"><span>Published ROC-AUC (DFD, 0.65)</span><strong>${Number(m2.final?.auc ?? 0.6685).toFixed(4)}</strong></div>
     <div class="detail-kv"><span>Published accuracy</span><strong>${((m2.final?.accuracy ?? 0.623) * 100).toFixed(1)}%</strong></div>
-    <div class="detail-kv"><span>Your Real face (proxy, 0.50)</span><strong>${log.act2_real?.score != null ? `${Number(log.act2_real.score).toFixed(2)} (${log.act2_real.verdict})` : "Not run yet"}</strong></div>
-    ${log.act2_uploaded?.score != null ? `<div class="detail-kv"><span>Uploaded clip (proxy, 0.50)</span><strong>${Number(log.act2_uploaded.score).toFixed(2)} (${log.act2_uploaded.verdict})</strong></div>` : ""}
-    <div class="detail-kv"><span>Your Sim. Fake (proxy, 0.50)</span><strong>${log.act2_sim_fake?.score != null ? `${Number(log.act2_sim_fake.score).toFixed(2)} (${log.act2_sim_fake.verdict})` : "Toggle in Act 2"}</strong></div>
-    <p class="detail-note">The offline M2 benchmark runs a 51-feature LogisticRegression on DFD clips (0.65 gate); the live webcam view uses a 6-scalar physiology proxy (0.50 gate) built from those same coherence, PLV, and spectral features.</p>`;
+    <div class="detail-kv"><span>Your Real face (${modelLabel(log.act2_real)})</span><strong>${log.act2_real?.score != null ? `${Number(log.act2_real.score).toFixed(2)} (${log.act2_real.verdict})` : "Not run yet"}</strong></div>
+    ${log.act2_uploaded?.score != null ? `<div class="detail-kv"><span>Uploaded clip (${modelLabel(log.act2_uploaded)})</span><strong>${Number(log.act2_uploaded.score).toFixed(2)} (${log.act2_uploaded.verdict})</strong></div>` : ""}
+    <div class="detail-kv"><span>Your Sim. Fake (${modelLabel(log.act2_sim_fake)})</span><strong>${log.act2_sim_fake?.score != null ? `${Number(log.act2_sim_fake.score).toFixed(2)} (${log.act2_sim_fake.verdict})` : "Toggle in Act 2"}</strong></div>
+    <p class="detail-note">Choose the webcam proxy (0.50 score threshold) or trained DFD classifier (0.65 UI score threshold) in Acts 2–3. The published benchmark's 0.65 ROC-AUC gate measures dataset performance.</p>`;
 }
 
 function renderM3Detail(m3, log) {

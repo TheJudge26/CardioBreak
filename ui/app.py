@@ -52,6 +52,7 @@ class ActRequest(BaseModel):
 
 class DetectorConfigRequest(BaseModel):
     simulate_deepfake: bool | None = None
+    scoring_mode: Literal["proxy", "trained_dfd"] | None = None
 
 
 class AttackConfigRequest(BaseModel):
@@ -161,7 +162,13 @@ def create_app(
 
     @app.post("/api/detector-config")
     def api_detector_config(body: DetectorConfigRequest) -> JSONResponse:
-        return _no_store(preview.set_detector_config(simulate_deepfake=body.simulate_deepfake))
+        try:
+            return _no_store(preview.set_detector_config(
+                simulate_deepfake=body.simulate_deepfake,
+                scoring_mode=body.scoring_mode,
+            ))
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.post("/api/attack-config")
     def api_attack_config(body: AttackConfigRequest) -> JSONResponse:

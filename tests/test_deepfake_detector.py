@@ -22,6 +22,7 @@ if str(ROOT) not in sys.path:
 from rppg_core import extract_chrom, extract_multi_roi_rgb_signals, extract_video_rgb_signals
 from deepfake_detector import (
     COHERENCE_FEATURE_NAMES,
+    DETECTOR_FEATURE_NAMES,
     PIVOT_FEATURE_NAMES,
     SYNC_FEATURE_NAMES,
     build_matched_dfd_pairs,
@@ -31,8 +32,13 @@ from deepfake_detector import (
     discover_dfd_dataset,
     extract_video_window_features,
     get_multi_roi_video_signals,
+    export_detector_from_roi_cache,
+    load_detector_weights,
     parse_video_identity_metadata,
     run_deepfake_detector,
+    save_detector_weights,
+    save_multi_roi_cache,
+    score_detector_weights,
     split_by_connected_identities,
     train_and_evaluate_detector,
 )
@@ -370,6 +376,88 @@ class TestDetectorTrainingAndVoting(unittest.TestCase):
         X_nan[0, 0] = np.nan
         with self.assertRaises(ValueError):
             train_and_evaluate_detector(X_nan, y, [("A", "A"), ("B", "B"), ("C", "C"), ("D", "D")], n_splits=2)
+
+
+class TestPortableDetectorWeights(unittest.TestCase):
+
+    def test_json_scores_match_sklearn_to_1e_10_including_constant_features(self):
+        from deepfake_detector import _build_classifier_pipeline
+
+        rng = np.random.default_rng(91)
+        X = rng.normal(size=(100, 51)) * np.linspace(0.01, 50.0, 51) + 30.0
+        X[:, 4] = 7.0  # StandardScaler represents a zero-variance column with scale=1.
+        y = np.tile([0, 1], 50)
+        pipeline = _build_classifier_pipeline("logreg", seed=42).fit(X, y)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "models" / "dfd_detector.json"
+            save_detector_weights(pipeline, path)
+            weights = load_detector_weights(path)
+            self.assertEqual(weights["feature_names"], list(DETECTOR_FEATURE_NAMES))
+            np.testing.assert_allclose(
+                score_detector_weights(X, weights), pipeline.predict_proba(X)[:, 1],
+                atol=1e-10, rtol=0,
+            )
+            np.testing.assert_allclose(
+                score_detector_weights(X[3], weights), pipeline.predict_proba(X[3:4])[:, 1],
+                atol=1e-10, rtol=0,
+            )
+            self.assertFalse(path.with_name(path.name + ".tmp").exists())
+            weights["classifier"]["intercept"] = 1000.0
+            self.assertTrue(np.all(np.isfinite(score_detector_weights(X, weights))))
+
+    def test_rejects_wrong_models_features_and_corrupt_weights(self):
+        from copy import deepcopy
+        from deepfake_detector import _build_classifier_pipeline
+
+        rng = np.random.default_rng(7)
+        X = rng.normal(size=(20, 51))
+        y = np.tile([0, 1], 10)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "weights.json"
+            with self.assertRaises(ValueError):
+                save_detector_weights(_build_classifier_pipeline("logreg", 42), path)
+            with self.assertRaises(ValueError):
+                save_detector_weights(_build_classifier_pipeline("svm_rbf", 42), path)
+            pipeline = _build_classifier_pipeline("logreg", 42).fit(X, y)
+            weights = save_detector_weights(pipeline, path)
+            for broken in (np.ones((1, 50)), np.full((1, 51), np.nan)):
+                with self.assertRaises(ValueError):
+                    score_detector_weights(broken, weights)
+            corruptions = [
+                ("feature_names", list(reversed(weights["feature_names"]))),
+                ("classes", [1, 0]), ("schema_version", 99),
+                ("scaler", {"mean": [0.0] * 51, "scale": [0.0] * 51}),
+                ("classifier", {"coef": [0.0] * 50, "intercept": 0.0}),
+            ]
+            for key, value in corruptions:
+                bad = deepcopy(weights)
+                bad[key] = value
+                with self.subTest(field=key), self.assertRaises(ValueError):
+                    score_detector_weights(X, bad)
+
+    def test_export_from_matched_roi_caches_uses_identity_disjoint_evaluation(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache = Path(tmpdir) / "m2_roi_signals"
+            for idx in range(3):
+                for label in (0, 1):
+                    stem = f"T{idx}__kitchen_still" if label == 0 else f"T{idx}_S{idx}__kitchen_still__HASH"
+                    rois = _synthesize_roi_pulse_video(
+                        duration_sec=8.0, fs=20.0, is_fake=bool(label), seed=idx * 10 + label
+                    )
+                    save_multi_roi_cache(cache / f"{stem}_{idx * 2 + label:016x}.npz", 1000 + idx, rois)
+            # A UBFC cache and an unrelated result file cannot enter the detector split.
+            np.savez(cache / "7c425f267ed58878.npz", cache_version=3)
+            np.savez(cache / "LEGACY__kitchen_still_ffffffffffffffff.npz", cache_version=1)
+            path = Path(tmpdir) / "models" / "dfd_detector.json"
+            with patch("deepfake_detector.split_by_connected_identities", wraps=split_by_connected_identities) as splitting:
+                result = export_detector_from_roi_cache(cache, path, n_splits=3)
+            self.assertEqual(result["num_videos"], 6)
+            self.assertEqual(splitting.call_count, 1)
+            training = load_detector_weights(path)["training"]
+            self.assertEqual(training["corpus"], "DFD")
+            self.assertEqual(training["n_splits"], 3)
+            self.assertEqual(training["benchmark_decision_threshold"], 0.50)
+            self.assertEqual(training["ui_decision_threshold"], 0.65)
 
 
 class TestRunDetectorIntegration(unittest.TestCase):

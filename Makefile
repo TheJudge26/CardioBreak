@@ -11,7 +11,7 @@
 #   make demo       -> Stream attacked deepfake playlist with < Prev / Next >
 #   make results    -> Print saved Colab metrics cleanly in the terminal
 #   make figures    -> Open the 5 saved PNG charts in File Explorer
-#   make test       -> Run all 111 offline tests
+#   make test       -> Run all 118 offline tests
 #
 # Overriding settings from the terminal:
 #   make demo METHOD=chrom
@@ -51,7 +51,7 @@ MAX_CLIPS  ?= 2
 help:
 	@echo ""
 	@echo "CardioBreak - Available Commands:"
-	@echo "  make prepare     Copy sample clips, figures & manifest.json into demo_assets/"
+	@echo "  make prepare     Prepare clips, figures, metrics manifest & available DFD weights"
 	@echo "  make ui          Launch local live-camera web UI (http://localhost:8000)"
 	@echo "  make webcam      Start live webcam heart-rate monitor (POS/CHROM + Open button)"
 	@echo "  make demo        Stream the 9 attacked deepfake samples with Prev/Next buttons"
@@ -63,7 +63,7 @@ help:
 	@echo "  make detector    Run deepfake detector using cached Drive ROI signals"
 	@echo "  make attack      Run quick adversarial pulse attack on MAX_CLIPS=$(MAX_CLIPS) clips"
 	@echo "  make benchmark   Run full stress-test benchmark pipeline (corneal/bitrate/window)"
-	@echo "  make test        Run all 111 offline unit and integration tests"
+	@echo "  make test        Run all 118 offline unit and integration tests"
 	@echo "  make test-fast   Run the 13 fast benchmark + demo UI tests (~20s)"
 	@echo "  make clean       Remove local __pycache__ and temporary local cache files"
 	@echo ""
@@ -81,6 +81,8 @@ check-drive:
 # demo_assets/clips/ and the published PNG charts into demo_assets/figures/.
 # Writes normalized M1-M4 metrics and asset paths to demo_assets/manifest.json
 # for Acts 1-4; also ensures the Face Landmarker model is available locally.
+# Copies available DFD JSON weights into demo_assets/models/; optional refitting
+# is available via python -m ui.prepare_demo --export-detector --drive <path>.
 prepare: check-drive
 	"$(PYTHON)" -m ui.prepare_demo --drive "$(DRIVE_DATA)"
 
@@ -161,7 +163,7 @@ benchmark: check-drive
 # 5. TESTING & MAINTENANCE
 # ----------------------------------------------------------------------------
 
-# Runs all 111 offline unit and integration tests (no datasets or camera needed).
+# Runs all 118 offline unit and integration tests (no datasets or camera needed).
 # Treats any Python ResourceWarning as a hard failure to catch unclosed files/videos.
 test:
 	"$(PYTHON)" -W error::ResourceWarning -m unittest discover -s tests -v

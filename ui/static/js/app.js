@@ -153,6 +153,19 @@ function bindEvents() {
   els.startCamera.addEventListener("click", toggleCamera);
   els.act2CameraBtn.addEventListener("click", () => ensureLiveCameraForAct(2));
   els.simulateFakeToggle.addEventListener("click", toggleSimulateDeepfake);
+  els.detectorEngine.addEventListener("change", async () => {
+    try {
+      renderServerState(await postJson("/api/detector-config", {
+        scoring_mode: els.detectorEngine.value,
+      }));
+      resetDetection();
+      resetAttack();
+      toast("Scoring engine changed. Collecting a new ROI window.", "info");
+    } catch (error) {
+      els.detectorEngine.value = state.server?.detector_config?.scoring_mode || "proxy";
+      toast(error.message || "Could not select scoring engine.", "error");
+    }
+  });
   els.cameraSelect.addEventListener("change", onCameraDeviceChange);
   els.mirrorToggle.addEventListener("click", toggleMirror);
   els.useDemoClip.addEventListener("click", useDemoClip);
@@ -834,7 +847,8 @@ async function restartDemo() {
 }
 
 async function runDetection() {
-  if (["camera", "uploaded_clip"].includes(state.server?.mode)) {
+  if (["camera", "uploaded_clip"].includes(state.server?.mode) ||
+      (state.server?.mode === "clip" && state.server?.detector_config?.scoring_mode === "trained_dfd")) {
     els.stage.classList.remove("is-scanning");
     void els.stage.offsetWidth;
     els.stage.classList.add("is-scanning");
@@ -872,6 +886,10 @@ async function runDetection() {
 }
 
 async function replayAttack() {
+  if (state.server?.mode === "compare" && state.server?.detector_config?.scoring_mode === "trained_dfd") {
+    updateLiveAttackOverlay(state.server);
+    return;
+  }
   const pair = currentPair();
   const attacked = currentAttacked();
   if (!pair || !attacked) return;

@@ -12,6 +12,8 @@ from typing import Any
 import cv2
 import numpy as np
 
+from deepfake_detector import load_detector_weights
+
 from . import config
 from .annotate import (
     compose_comparison,
@@ -117,6 +119,10 @@ class PreviewWorker:
 
         self._tracker_left: LiveRPPGTracker | None = None
         self._tracker_right: LiveRPPGTracker | None = None
+        self._scoring_mode = "proxy"
+        self._detector_weights: dict[str, Any] | None = None
+        self._detector_weights_error: str | None = None
+        self._load_detector_weights()
         self._clip_detector_left = self._new_detector(window_sec=10.0, update_interval_sec=0.8)
         self._clip_detector_right = self._new_detector(window_sec=10.0, update_interval_sec=0.8)
         self._clip_held: dict[str, Any] = {}
@@ -203,19 +209,45 @@ class PreviewWorker:
     # ------------------------------------------------------------------
     # Config & source API
     # ------------------------------------------------------------------
-    @staticmethod
     def _new_detector(
+        self,
         *,
         window_sec: float = 10.0,
         min_seconds: float = 6.0,
         update_interval_sec: float = 1.0,
+        target_fs: float = 30.0,
     ) -> LiveDetectorAnalyzer:
         return LiveDetectorAnalyzer(
             window_sec=window_sec,
             min_seconds=min_seconds,
             update_interval_sec=update_interval_sec,
-            gate=0.50,
+            target_fs=target_fs,
+            scoring_mode=self._scoring_mode,
+            detector_weights=self._detector_weights,
         )
+
+    def _load_detector_weights(self) -> None:
+        """Prefer the presenter pack's model, then the configured project model."""
+        candidates = (self.manifest.assets_dir / "models" / "dfd_detector.json", config.DETECTOR_WEIGHTS_PATH)
+        path = next((candidate for candidate in candidates if candidate.is_file()), None)
+        self._detector_weights = None
+        self._detector_weights_error = "Trained DFD weights are unavailable. Run make prepare with detector weights first."
+        if path is not None:
+            try:
+                self._detector_weights = load_detector_weights(path)
+                self._detector_weights_error = None
+            except (OSError, ValueError) as exc:
+                self._detector_weights_error = f"Invalid trained DFD weights: {exc}"
+
+    def _detector_config_dict(self) -> dict[str, Any]:
+        trained = self._scoring_mode == "trained_dfd"
+        return {
+            "scoring_mode": self._scoring_mode,
+            "model": "DFD LogisticRegression · 51 features" if trained else "Live physiology proxy",
+            "gate": 0.65 if trained else 0.50,
+            "trained_dfd_available": self._detector_weights is not None,
+            "detail": self._detector_weights_error,
+        }
 
     def _effective_tracker_window(self, mode: str | None = None) -> float:
         active_mode = mode if mode is not None else (self._spec or {}).get("mode")
@@ -529,10 +561,48 @@ class PreviewWorker:
             return self.set_source(spec)
         return self.set_source(None)
 
-    def set_detector_config(self, *, simulate_deepfake: bool | None = None) -> dict[str, Any]:
-        """Toggle Act 2 live deepfake simulation cleanly."""
+    def set_detector_config(
+        self,
+        *,
+        simulate_deepfake: bool | None = None,
+        scoring_mode: str | None = None,
+    ) -> dict[str, Any]:
+        """Select the scoring engine and toggle Act 2 simulation cleanly."""
+        if scoring_mode is not None and scoring_mode not in ("proxy", "trained_dfd"):
+            raise ValueError(f"Unsupported scoring_mode: {scoring_mode}")
         with self._analysis_lock:
             with self._lock:
+                if scoring_mode == "trained_dfd" and self._detector_weights is None:
+                    self._load_detector_weights()
+                    if self._detector_weights is None:
+                        raise ValueError(self._detector_weights_error)
+                if scoring_mode is not None and scoring_mode != self._scoring_mode:
+                    self._source_gen += 1
+                    self._scoring_mode = scoring_mode
+                    for name in ("_live_detector", "_live_detector_attacked", "_clip_detector_left", "_clip_detector_right"):
+                        previous = getattr(self, name)
+                        clip_mode = (self._spec or {}).get("mode")
+                        fps = 30.0
+                        if scoring_mode == "trained_dfd" and name.startswith("_clip_detector") and clip_mode in (
+                            "clip", "compare", "uploaded_clip", "uploaded_attack", "uploaded_stress"
+                        ):
+                            fps = self._fps_right if name.endswith("right") and clip_mode == "compare" else self._fps_left
+                        setattr(self, name, self._new_detector(
+                            window_sec=previous.window_sec,
+                            min_seconds=previous.min_seconds,
+                            update_interval_sec=previous.update_interval_sec,
+                            target_fs=max(fps, 8.0),
+                        ))
+                    self._clip_held.clear()
+                    self._scorecard.clear()
+                    self._state.update({
+                        "detector_features": None,
+                        "detector_score": None,
+                        "detector_verdict": None,
+                        "live_attack": build_attack_payload(self._attack_config_dict(), active=False),
+                        "live_stress": build_stress_payload(self._stress_config_dict(), active=False),
+                        "session_log": self._scorecard.snapshot(),
+                    })
                 if simulate_deepfake is not None:
                     new_val = bool(simulate_deepfake)
                     if new_val != self._simulate_deepfake:
@@ -543,6 +613,7 @@ class PreviewWorker:
                         self._clip_detector_left.reset()
                         self._clip_held.clear()
                 self._state["simulate_deepfake"] = self._simulate_deepfake
+                self._state["detector_config"] = self._detector_config_dict()
                 return dict(self._state)
 
     def set_attack_config(
@@ -604,6 +675,7 @@ class PreviewWorker:
                 self._paused = False
                 self._pending_pause = None
                 self._simulate_deepfake = False
+                self._scoring_mode = "proxy"
                 self._left_mode = "simulated_fake"
                 self._view_mode = "split"
                 self._live_injector.configure(
@@ -619,6 +691,8 @@ class PreviewWorker:
                 self._tracker_attacked = self._new_tracker("pos", window_sec=15.0)
                 self._live_detector = self._new_detector(window_sec=10.0, update_interval_sec=1.0)
                 self._live_detector_attacked = self._new_detector(window_sec=10.0, update_interval_sec=1.0)
+                self._clip_detector_left = self._new_detector(window_sec=10.0, update_interval_sec=0.8)
+                self._clip_detector_right = self._new_detector(window_sec=10.0, update_interval_sec=0.8)
                 self._last_psnr_db = None
                 self._last_stress_psnr_db = None
                 self._scorecard.clear()
@@ -854,7 +928,7 @@ class PreviewWorker:
     # State helpers
     # ------------------------------------------------------------------
     def _idle_state(self) -> dict[str, Any]:
-        return build_idle_state(
+        state = build_idle_state(
             seq=self._seq,
             active_act=self._active_act,
             pulse_window_sec=self._pulse_window_sec,
@@ -867,6 +941,8 @@ class PreviewWorker:
             stress_config=self._stress_config_dict(),
             session_log=self._scorecard.snapshot(),
         )
+        state["detector_config"] = self._detector_config_dict()
+        return state
 
     def _publish(
         self,
@@ -895,6 +971,7 @@ class PreviewWorker:
             published["camera_source"] = self._camera_source
             published["uploaded_clip"] = self._uploaded_public()
             published["attack_config"] = self._attack_config_dict()
+            published["detector_config"] = self._detector_config_dict()
             published["stress_config"] = self._stress_config_dict()
             published["session_log"] = self._scorecard.snapshot()
             if published.get("mode") == "camera":
@@ -915,6 +992,7 @@ class PreviewWorker:
             self._state["simulate_deepfake"] = self._simulate_deepfake
             self._state["uploaded_clip"] = self._uploaded_public()
             self._state["attack_config"] = self._attack_config_dict()
+            self._state["detector_config"] = self._detector_config_dict()
             self._state["stress_config"] = self._stress_config_dict()
             self._state["session_log"] = self._scorecard.snapshot()
 
@@ -1107,6 +1185,9 @@ class PreviewWorker:
                     return
                 self._cap_left = capture
                 self._fps_left = fps
+                if self._scoring_mode == "trained_dfd":
+                    self._clip_detector_left.target_fs = max(fps, 8.0)
+                    self._clip_detector_right.target_fs = max(fps, 8.0)
                 if mode in ("uploaded_attack", "uploaded_stress"):
                     self._tracker_right = self._new_tracker(min_seconds=tracker_min_sec, window_sec=clip_win)
                     self._live_injector.reset()
@@ -1135,6 +1216,9 @@ class PreviewWorker:
                 self._cap_right = right
                 self._fps_left = left_fps
                 self._fps_right = right_fps
+                if self._scoring_mode == "trained_dfd":
+                    self._clip_detector_left.target_fs = max(left_fps, 8.0)
+                    self._clip_detector_right.target_fs = max(right_fps, 8.0)
                 self._tracker_right = self._new_tracker()
                 self._publish_state_only(
                     status="buffering",
@@ -1549,7 +1633,7 @@ class PreviewWorker:
                     roi_means if landmarks is not None else None,
                     signal_quality=sig_quality["level"],
                 )
-                if is_uploaded
+                if is_uploaded or self._scoring_mode == "trained_dfd"
                 else None
             )
 
@@ -1859,6 +1943,7 @@ class PreviewWorker:
                 self._prev_left = landmarks
 
             right_rgb = None
+            right_roi = None
             if landmarks is not None and _extract_roi_rgb_means is not None:
                 try:
                     right_roi = self._extract_rois_for_frame(right_frame, landmarks)
@@ -1876,6 +1961,15 @@ class PreviewWorker:
                 if self._tracker_right is not None
                 else {}
             )
+            left_det, right_det = None, None
+            if self._scoring_mode == "trained_dfd":
+                left_det = self._clip_detector_left.update(
+                    timestamp, roi_means if landmarks is not None else None,
+                    signal_quality=sig_quality["level"],
+                )
+                right_det = self._clip_detector_right.update(
+                    timestamp, right_roi, signal_quality=sig_quality["level"],
+                )
             canvas = compose_comparison(
                 left_frame,
                 right_frame,
@@ -1903,7 +1997,16 @@ class PreviewWorker:
             frame_size=[self.width, self.height],
             left=extract_tracker_metrics(left_state),
             right=extract_tracker_metrics(right_state),
-            extra={"variant": spec.get("variant")},
+            detector_state=left_det,
+            extra={
+                "variant": spec.get("variant"),
+                "live_attack": build_attack_payload(
+                    self._attack_config_dict(), active=left_det is not None,
+                    clean_detector=left_det, attacked_detector=right_det,
+                    clean_bpm=left_state.get("bpm"), attacked_bpm=right_state.get("bpm"),
+                    bypassed=bool(left_det and right_det and left_det.get("verdict") == "FAKE" and right_det.get("verdict") == "REAL"),
+                ),
+            },
         )
         self._publish(canvas, state, expected_gen=gen)
         return True

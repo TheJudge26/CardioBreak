@@ -69,6 +69,8 @@ RGB traces are extracted from forehead, left cheek, and right cheek skin ROIs af
 
 When pure `0.7–14.0 Hz` Welch coherence alone scored `0.5516`, executing the **Pivot Rule** (adding 12 Hilbert Phase-Locking Value & cross-correlation features + 21 multi-band `0.7–1.5`, `1.5–3.0`, `3.0–6.0`, `6.0–14.0 Hz` log-PSD ratios, spectral entropy, and cardiac PAPR) pushed 5-fold Video ROC-AUC to **`0.6685`**, yielding **`36` true-positive fake clips** for Milestone 3 red-teaming.
 
+The portable console model ([models/dfd_detector.json](models/dfd_detector.json)) exports the ordered 51 features, scaler statistics, and logistic coefficients as JSON. Revalidation from the shared Drive's v2 ROI caches yields `122` usable clips and `348` windows across `5` connected identity components, reproducing ROC-AUC `0.6685483871`. After that validation, a final presentation model is fitted on all selected windows. Predictions from this final fit on its own DFD clips are training-set predictions; Table 2 and the published M2/M3 metrics retain their out-of-fold methodology.
+
 ![Figure 2: Matched DFD detector ablation from coherence through PLV and spectral pivot features.](docs/figures/fig2_m2_ablation.png)
 
 *Figure 2. Published M2 feature ablation and detector gate results.*
@@ -142,11 +144,13 @@ The standalone **OpenCV viewer** (`webcam_demo.py`) uses `RealtimeRPPGTracker` t
 The **Live Forensic Lab web console** (`ui/`, `make ui`) serves a local FastAPI application with MJPEG previews and browser `getUserMedia` input over `/ws/camera`:
 
 - **Act 1 — Pulse:** `POS`/`CHROM` BPM, cardiac FFT spectra, and tracked facial ROIs over `6s`, `10s`, or `15s` windows.
-- **Act 2 — Detect:** `LiveDetectorAnalyzer` multi-ROI physiology proxy, `LiveDeepfakeSimulator` toggle, and prepared DFD real/fake clip inspection. Live scores use a `0.50` decision threshold; the reported M2 benchmark uses the trained 51-feature DFD classifier.
-- **Act 3 — Attack:** `LivePulseInjector` Variants A/B/C over feathered skin alpha maps, with `Split`, `Delta ×25` heatmap, `8×` display boost, and PSNR telemetry.
+- **Act 2 — Detect:** Selectable `LiveDetectorAnalyzer` webcam proxy (`0.50` threshold) or trained 51-feature DFD classifier (`0.65` UI threshold), with model/gate telemetry, `LiveDeepfakeSimulator`, uploaded videos, and prepared DFD real/fake clips. Trained scoring reuses `extract_video_window_features` and portable fake probabilities. The offline research benchmark uses a `0.50` voting threshold and a separate `0.65` ROC-AUC success gate.
+- **Act 3 — Attack:** `LivePulseInjector` Variants A/B/C over feathered skin alpha maps, with `Split`, `Delta ×25` heatmap, `8×` display boost, and PSNR telemetry. The selected model scores both sides; trained mode also recomputes prepared comparison scores. Switching engines resets detector buffers and the session scorecard.
 - **Act 4 — Stress & Benchmarks:** Clean reference and simulated compression presets labeled `4M → 250k`, `6s`/`10s`/`15s` windows, interactive M1–M4 charts, published PNG figures, and `SessionScorecard` JSON export. Live compression uses spatial downscaling plus JPEG quantization; Section 6.2 reports the separate FFmpeg H.264 `yuv420p` experiment.
 
 The console accepts local `.mp4`/`.avi`/`.mkv`/`.mov` uploads up to `500 MB`, carries the uploaded source across Acts 1–4, and offers browser device selection/mirroring with an OpenCV camera fallback on the Python host. Run `make prepare` (`python -m ui.prepare_demo --drive <CardioBreak_Data>`) before `make ui` to copy sample clips and figures into `demo_assets/` and write the metrics manifest for an offline presentation. Webcam capture and uploads also work without a prepared pack.
+
+Preparation also copies available `dfd_detector.json` weights into `demo_assets/models/`. Use `--detector-weights <path>` to choose a model, or `--export-detector` with optional `--roi-cache <path>` to validate and refit from v2 M2 traces. The console prefers the pack model, then `models/dfd_detector.json` (override with `CARDIOBREAK_DETECTOR_WEIGHTS`). Missing or invalid weights leave proxy mode available and produce a readable error if trained mode is requested. The Drive's older v1 caches and all cache-version constants are preserved.
 
 ---
 
@@ -154,8 +158,8 @@ The console accepts local `.mp4`/`.avi`/`.mkv`/`.mov` uploads up to `500 MB`, ca
 
 - **Finite connected-component sample size (`n = 5` components across `122` clips):** Because DFD clips form dense actor-swap graphs grouped into `5` identity-disjoint folds, `1,000`-iteration component-level bootstrap `95%` confidence intervals are wide (e.g. M3 AUC-drop CIs span zero despite consistent point drops across all three variants).
 - **Sub-sweep sample caps:** M4 bitrate (`n = 24`) and DFD window (`n = 25`) sweeps were sized to remain CPU/Colab-feasible.
-- **Automated Verification (`tests/`):** `111` offline unit and integration tests validate signal processing, connected-component splits, TPDF dithering, lossless FFV1 roundtrips, corneal metrics, bootstrapping, figure generation, the OpenCV viewer, and the Live Forensic Lab web console (`make test`).
-- **Step 1.1 Verification:** All `111` tests pass on the project's Python `3.12` environment with no failures or skips under `-W error::ResourceWarning`. Syntax compilation, `git diff --check`, temporary-pack `make prepare`, missing-Drive guards, and HTTP checks for `/` and `/api/health` also pass. The test run still emits the scikit-learn `SVC(probability=True)` FutureWarning and a Starlette/httpx deprecation warning; warning cleanup remains pending in Phase 2.
+- **Automated Verification (`tests/`):** `118` offline unit and integration tests validate signal processing, connected-component splits, portable classifier probability parity, TPDF dithering, lossless FFV1 roundtrips, corneal metrics, bootstrapping, figure generation, the OpenCV viewer, and the Live Forensic Lab web console (`make test`).
+- **Step 1.2 Verification:** All `118` tests pass on the project's Python `3.12` environment with no failures or skips under `-W error::ResourceWarning`. Portable probabilities match scikit-learn to `1e-10`; uploaded/prepared clips and both attack sides exercise trained scoring. Syntax compilation, `git diff --check`, model-pack preparation, and HTTP checks for `/` and `/api/health` pass. Browser checks confirm model selection and gate labels in Acts 2–3 with no console errors. The test run still emits the scikit-learn `SVC(probability=True)` FutureWarning and a Starlette/httpx deprecation warning; warning cleanup remains pending in Phase 2.
 - **Published Visualizations:** The five PNGs in [docs/figures/](docs/figures/) are copies of the published [CardioBreak_Data/figures/](https://drive.google.com/drive/folders/1bWOQFzumUKcmqrybDJehmW4Yptrcj8C2) assets and are embedded in Sections 3–6. `make figures` opens the Drive originals; generated local `figures/` and presenter `demo_assets/` remain ignored by Git.
   - `fig1_m1_hr_ci.png` — UBFC-rPPG MAE with 95% subject CI vs. `5.0 BPM` gate
   - `fig2_m2_ablation.png` — M2 feature ablation progression (`0.5516 → 0.6247 → 0.6685`)

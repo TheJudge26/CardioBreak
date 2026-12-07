@@ -94,6 +94,18 @@ export function updateControlButtons() {
   const running = isLiveCameraActive();
   const uploaded = state.server?.uploaded_clip;
   const mode = state.server?.mode || "idle";
+  const detectorConfig = state.server?.detector_config || {};
+  els.detectorEngineWrap.hidden = ![2, 3].includes(state.act);
+  els.detectorEngine.value = detectorConfig.scoring_mode || "proxy";
+  els.trainedDfdOption.disabled = detectorConfig.trained_dfd_available === false;
+  els.detectorEngine.title = detectorConfig.detail || "Choose webcam proxy or the trained 51-feature DFD classifier";
+  const detectorGate = Number(detectorConfig.gate ?? 0.50);
+  els.liveDetectModel.textContent = detectorConfig.model || "Live physiology proxy";
+  els.liveDetectGate.style.left = `${detectorGate * 100}%`;
+  els.liveDetectGateLabel.textContent = `${detectorGate.toFixed(2)} ${detectorConfig.scoring_mode === "trained_dfd" ? "DFD" : "proxy"} gate`;
+  els.attackModelLabel.textContent = mode === "compare" && detectorConfig.scoring_mode !== "trained_dfd"
+    ? "Cached DFD scores · gate 0.65"
+    : `${detectorConfig.model || "Live physiology proxy"} · gate ${detectorGate.toFixed(2)}`;
 
   els.uploadChip.hidden = !uploaded;
   if (uploaded) {
@@ -116,7 +128,7 @@ export function updateControlButtons() {
   els.ampModeGroup.hidden = inClipCompare;
   els.liveBpmWrap.hidden = inClipCompare;
   els.viewModeGroup.hidden = inClipCompare;
-  els.replayAttack.hidden = !inClipCompare;
+  els.replayAttack.hidden = !inClipCompare || detectorConfig.scoring_mode === "trained_dfd";
   els.pairSelect3Wrap.hidden = !inClipCompare || !compareAvailable();
 
   $$(".segment[data-left-mode]").forEach((btn) => {
@@ -374,7 +386,8 @@ export function updateDetectLabel() {
 export function updateRunAvailability() {
   const clip = currentClip();
   const hasScore = clip?.exists && clip?.score != null;
-  const isLive = ["camera", "uploaded_clip"].includes(state.server?.mode);
+  const isLive = ["camera", "uploaded_clip"].includes(state.server?.mode) ||
+    (state.server?.mode === "clip" && state.server?.detector_config?.scoring_mode === "trained_dfd");
   const hasLiveDetector = state.server?.detector_features?.status === "ready";
 
   if (isLive) {
@@ -416,13 +429,15 @@ export function updateDetectionCard(server) {
 
 export function updateLiveDetectionCard(server) {
   if (!server) return;
-  const isLiveSource = ["camera", "uploaded_clip"].includes(server.mode);
+  const trained = server.detector_config?.scoring_mode === "trained_dfd";
+  const isLiveSource = ["camera", "uploaded_clip"].includes(server.mode) || (server.mode === "clip" && trained);
   const det = server.detector_features;
 
   els.liveDetectCard.hidden = !isLiveSource;
   els.detectCard.hidden = isLiveSource;
   els.detectLivePill.hidden = !isLiveSource;
   els.detectCachedPill.hidden = isLiveSource;
+  els.detectLivePill.textContent = trained ? "Trained DFD · 51 features" : "Live physiology proxy";
 
   if (!isLiveSource) {
     updateRunAvailability();
@@ -465,7 +480,9 @@ export function updateLiveDetectionCard(server) {
 
     els.clipCaption.textContent = server.simulate_deepfake
       ? "Simulated deepfake active: cardiac skin pulse stripped + decorrelated patch jitter injected."
-      : "Webcam-calibrated physiology proxy (M2 coherence, narrowband PLV, BPM sync & SNR @ 0.50 gate; offline DFD model uses 51 features @ 0.65).";
+      : trained
+        ? "Trained DFD classifier · 51 CHROM features · fake probability with 0.65 UI threshold."
+        : "Webcam-calibrated physiology proxy · coherence, narrowband PLV, BPM sync & SNR · 0.50 gate.";
   } else {
     const pct = Math.round(((det?.progress ?? 0) || 0) * 100);
     els.liveDetectCard.classList.remove("is-fake", "is-real", "is-low");
@@ -563,6 +580,18 @@ export function updateLiveAttackOverlay(server) {
     els.attackFootnote.textContent = "Comparing cached original fake against pre-injected demo clip.";
     drawSpectrum(els.act3SpecLeft, null, null, server.left_spectrum, 260, 54);
     drawSpectrum(els.act3SpecRight, els.act3SpecRightArea, null, server.right_spectrum, 260, 54);
+    if (server.detector_config?.scoring_mode === "trained_dfd") {
+      const atk = server.live_attack || {};
+      els.attackLabelLeft.textContent = "original fake";
+      els.attackLabelRight.textContent = "pre-injected clip";
+      applyAttackSideVerdict(els.attackScoreLeft, els.attackVerdictLeft, atk.clean_detector, server.left_bpm);
+      applyAttackSideVerdict(els.attackScoreRight, els.attackVerdictRight, atk.attacked_detector, server.right_bpm);
+      const ready = atk.clean_detector?.status === "ready" && atk.attacked_detector?.status === "ready";
+      els.attackResult.classList.toggle("is-bypassed", ready && Boolean(atk.bypassed));
+      els.attackResult.classList.toggle("is-not-bypassed", ready && !atk.bypassed);
+      els.bypassStamp.textContent = ready ? (atk.bypassed ? "DETECTOR BYPASSED" : "STILL CAUGHT") : "MEASURING";
+      els.attackFootnote.textContent = "Trained DFD probabilities recomputed from both clips · 0.65 UI threshold.";
+    }
     return;
   }
   if (!["live_attack", "uploaded_attack"].includes(server.mode)) return;
