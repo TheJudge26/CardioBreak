@@ -592,11 +592,26 @@ def _extract_roi_rgb_means(
 # ============================================================
 
 
-def extract_video_rgb_signals(video_path: str, model_path: str):
-    """Extract raw and EMA-smoothed combined cheek RGB traces plus landmark motion."""
+def extract_video_rgb_signals(
+    video_path: str | Path,
+    model_path: str | Path,
+    *,
+    landmarker_reset_interval: int | None = 500,
+):
+    """Extract cheek RGB/motion, refreshing MediaPipe every 500 frames by default.
+
+    Refreshing preserves EMA coordinates and timestamps. Use ``None`` to disable
+    the refresh when comparing fresh extractions against older runs.
+    """
+    if landmarker_reset_interval is not None and (
+        isinstance(landmarker_reset_interval, (bool, np.bool_))
+        or not isinstance(landmarker_reset_interval, (int, np.integer))
+        or landmarker_reset_interval <= 0
+    ):
+        raise ValueError("landmarker_reset_interval must be a positive integer or None")
     import mediapipe as mp
 
-    cap = cv2.VideoCapture(video_path)
+    cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         cap.release()
         raise RuntimeError("Could not open video")
@@ -618,6 +633,17 @@ def extract_video_rgb_signals(video_path: str, model_path: str):
             ret, frame = cap.read()
             if not ret:
                 break
+
+            if (
+                landmarker_reset_interval is not None
+                and frame_idx > 0
+                and frame_idx % landmarker_reset_interval == 0
+            ):
+                try:
+                    landmarker.close()
+                finally:
+                    landmarker = None
+                landmarker = create_face_landmarker(model_path, auto_download=True)
 
             ts = max(calculate_timestamp(frame_idx, fps), last_ts + 1)
             last_ts = ts
@@ -766,6 +792,69 @@ def get_cache_path(video_path: str, model_path: str) -> Path:
     return Path("cache/rgb_signals") / f"{key}.npz"
 
 
+def _index_rppg_rgb_cache(rgb_cache_dir: str | Path | None) -> dict[int, Path]:
+    """Index portable M1 caches by video size without relying on machine paths.
+
+    Older minimal benchmark entries remain readable; explicit schema versions
+    must match v3. Ambiguous sizes and unfinished atomic writes are ignored.
+    """
+    index: dict[int, Path] = {}
+    ambiguous: set[int] = set()
+    if rgb_cache_dir is None:
+        return index
+    root = Path(rgb_cache_dir)
+    if not root.is_dir():
+        return index
+    for npz_path in sorted(root.glob("*.npz")):
+        if npz_path.name.endswith(".tmp.npz"):
+            continue
+        try:
+            with np.load(npz_path, allow_pickle=False) as cached:
+                if not all(key in cached for key in ("video_size", "smoothed_rgb_signals", "fps")):
+                    continue
+                if "cache_version" in cached and cached["cache_version"].item() != CACHE_VERSION:
+                    continue
+                video_size = int(cached["video_size"].item())
+                if video_size <= 0 or video_size in ambiguous:
+                    continue
+                if video_size in index:
+                    del index[video_size]
+                    ambiguous.add(video_size)
+                else:
+                    index[video_size] = npz_path
+        except (OSError, ValueError, KeyError, TypeError, OverflowError, EOFError, zipfile.BadZipFile):
+            continue
+    return index
+
+
+def _read_rgb_cache_arrays(cached):
+    """Load and validate the existing v3 RGB/motion payload, allowing short NaN gaps."""
+    raw_rgb = cached["raw_rgb_signals"].copy()
+    smooth_rgb = cached["smoothed_rgb_signals"].copy()
+    raw_mot = cached["raw_motion"].copy()
+    smooth_mot = cached["smoothed_motion"].copy()
+    fps = float(cached["fps"].item())
+
+    if (
+        raw_rgb.ndim != 2
+        or raw_rgb.shape[1] != 3
+        or smooth_rgb.shape != raw_rgb.shape
+        or raw_rgb.shape[0] == 0
+        or not np.issubdtype(raw_rgb.dtype, np.number)
+        or not np.issubdtype(smooth_rgb.dtype, np.number)
+        or np.any(np.isinf(raw_rgb))
+        or np.any(np.isinf(smooth_rgb))
+        or raw_mot.ndim != 1
+        or smooth_mot.shape != raw_mot.shape
+        or not np.all(np.isfinite(raw_mot))
+        or not np.all(np.isfinite(smooth_mot))
+        or not np.isfinite(fps)
+        or fps <= 0
+    ):
+        return None
+    return raw_rgb, smooth_rgb, raw_mot, smooth_mot, fps
+
+
 def load_cached_rgb_signals(video_path: str, model_path: str):
     """Load validated cached single-trace RGB & motion arrays, or return None on miss."""
     v = Path(video_path).resolve()
@@ -784,31 +873,8 @@ def load_cached_rgb_signals(video_path: str, model_path: str):
             ):
                 return None
 
-            raw_rgb = c["raw_rgb_signals"].copy()
-            smooth_rgb = c["smoothed_rgb_signals"].copy()
-            raw_mot = c["raw_motion"].copy()
-            smooth_mot = c["smoothed_motion"].copy()
-            fps = float(c["fps"].item())
-
-            if (
-                raw_rgb.ndim != 2
-                or raw_rgb.shape[1] != 3
-                or smooth_rgb.shape != raw_rgb.shape
-                or raw_rgb.shape[0] == 0
-                or not np.issubdtype(raw_rgb.dtype, np.number)
-                or not np.issubdtype(smooth_rgb.dtype, np.number)
-                or np.any(np.isinf(raw_rgb))
-                or np.any(np.isinf(smooth_rgb))
-                or raw_mot.ndim != 1
-                or smooth_mot.shape != raw_mot.shape
-                or not np.all(np.isfinite(raw_mot))
-                or not np.all(np.isfinite(smooth_mot))
-                or not np.isfinite(fps)
-                or fps <= 0
-            ):
-                return None
-            return raw_rgb, smooth_rgb, raw_mot, smooth_mot, fps
-    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
+            return _read_rgb_cache_arrays(c)
+    except (OSError, ValueError, KeyError, TypeError, EOFError, zipfile.BadZipFile):
         return None
 
 
@@ -847,11 +913,34 @@ def save_cached_rgb_signals(
             tmp_path.unlink()
 
 
-def get_video_rgb_signals(video_path: str, model_path: str):
-    """Retrieve single-trace RGB signals from cache or extract and cache them."""
+def get_video_rgb_signals(
+    video_path: str | Path,
+    model_path: str | Path,
+    rgb_cache_dir: str | Path | None = None,
+):
+    """Use a local fingerprint cache, an optional portable v3 cache, or extraction.
+
+    Portable entries match the source byte size; machine-specific mtimes and
+    model paths are intentionally ignored. They are read without modification.
+    """
     cached = load_cached_rgb_signals(video_path, model_path)
     if cached is not None:
         return cached
+    if rgb_cache_dir is not None:
+        video_size = Path(video_path).stat().st_size
+        cache_path = _index_rppg_rgb_cache(rgb_cache_dir).get(video_size)
+        if cache_path is not None:
+            try:
+                with np.load(cache_path, allow_pickle=False) as portable:
+                    if (
+                        portable["cache_version"].item() == CACHE_VERSION
+                        and portable["video_size"].item() == video_size
+                    ):
+                        cached = _read_rgb_cache_arrays(portable)
+                if cached is not None:
+                    return cached
+            except (OSError, ValueError, KeyError, TypeError, EOFError, zipfile.BadZipFile):
+                pass
     extracted = extract_video_rgb_signals(video_path, model_path)
     save_cached_rgb_signals(video_path, model_path, *extracted)
     return extracted
@@ -968,10 +1057,17 @@ def evaluate_hr_methods(
     return summary
 
 
-def evaluate_ubfc_clip(video_path: str, model_path: str, ground_truth_path: str) -> dict:
-    """Evaluate Green, CHROM, and POS heart-rate accuracy on one UBFC-rPPG recording."""
+def evaluate_ubfc_clip(
+    video_path: str | Path,
+    model_path: str | Path,
+    ground_truth_path: str | Path,
+    rgb_cache_dir: str | Path | None = None,
+) -> dict:
+    """Evaluate UBFC heart rate, optionally reusing portable cache/rgb_signals traces."""
     gt_ts, ref_hr, _ = load_ubfc_ground_truth(ground_truth_path)
-    _, smoothed_rgb, _, _, fps = get_video_rgb_signals(video_path, model_path)
+    _, smoothed_rgb, _, _, fps = get_video_rgb_signals(
+        video_path, model_path, rgb_cache_dir=rgb_cache_dir
+    )
     processed = interpolate_missing_rgb(smoothed_rgb, max_gap=5)
     video_ts = np.arange(len(processed), dtype=np.float64) / fps
     overlap = float(min(video_ts[-1], gt_ts[-1]))

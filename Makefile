@@ -11,7 +11,7 @@
 #   make demo       -> Stream attacked deepfake playlist with < Prev / Next >
 #   make results    -> Print saved Colab metrics cleanly in the terminal
 #   make figures    -> Open the 5 saved PNG charts in File Explorer
-#   make test       -> Run all 123 offline tests
+#   make test       -> Run all 131 offline tests
 #   make test-h264  -> Verify real H.264 playback, telemetry & temporary-file cleanup
 #
 # Overriding settings from the terminal:
@@ -61,11 +61,11 @@ help:
 	@echo "  make results     Print saved M1-M4 experiment metrics from Google Drive JSONs"
 	@echo "  make figures     Open the 5 saved PNG result charts from Google Drive"
 	@echo "  make ubfc        Run 8-subject UBFC heart-rate check using cached RGB signals"
-	@echo "  make rppg-clip   Run single-clip UBFC check on CLIP=$(CLIP) (streams raw AVI)"
+	@echo "  make rppg-clip   Run single-clip UBFC check on CLIP=$(CLIP) (RGB cache first)"
 	@echo "  make detector    Run deepfake detector using cached Drive ROI signals"
 	@echo "  make attack      Run quick adversarial pulse attack on MAX_CLIPS=$(MAX_CLIPS) clips"
 	@echo "  make benchmark   Run full stress-test benchmark pipeline (corneal/bitrate/window)"
-	@echo "  make test        Run all 123 offline unit and integration tests"
+	@echo "  make test        Run all 131 offline unit and integration tests"
 	@echo "  make test-fast   Run the 13 fast benchmark + demo UI tests (~20s)"
 	@echo "  make test-h264   Run 6 focused H.264 playback, telemetry and cleanup checks"
 	@echo "  make clean       Remove local __pycache__ and temporary local cache files"
@@ -141,10 +141,12 @@ figures: check-drive
 ubfc: check-drive
 	"$(PYTHON)" -c "import json; from forensics_benchmark import evaluate_ubfc_dataset; res = evaluate_ubfc_dataset(r'$(DRIVE_DATA)/ubfc_rppg', model_path=r'$(MODEL)', cache_dir='cache/ubfc_signals', rgb_cache_dir=r'$(DRIVE_DATA)/cache/rgb_signals', results_path='cache/ubfc_results.json'); print(json.dumps(res['windows'], indent=2))"
 
-# Step 1 (Single Raw Clip): Runs end-to-end extraction + FFT heart-rate check
-# on one UBFC recording (default CLIP=6-gt). Streams the full .avi video.
+# Step 1 (Single Clip): Reuses portable v3 RGB traces from Drive for one UBFC
+# recording (default CLIP=6-gt), then checks FFT heart rate against ground truth.
+# On a cache miss, extracts raw AVI locally with MediaPipe refreshed every 500
+# frames and writes only to the local cache/rgb_signals/ directory.
 rppg-clip: check-drive
-	"$(PYTHON)" -c "import json; from rppg_core import evaluate_ubfc_clip; print(json.dumps(evaluate_ubfc_clip(r'$(DRIVE_DATA)/ubfc_rppg/$(CLIP)/vid.avi', r'$(MODEL)', r'$(DRIVE_DATA)/ubfc_rppg/$(CLIP)/gtdump.xmp'), indent=2))"
+	"$(PYTHON)" -c "import json; from rppg_core import evaluate_ubfc_clip; print(json.dumps(evaluate_ubfc_clip(r'$(DRIVE_DATA)/ubfc_rppg/$(CLIP)/vid.avi', r'$(MODEL)', r'$(DRIVE_DATA)/ubfc_rppg/$(CLIP)/gtdump.xmp', rgb_cache_dir=r'$(DRIVE_DATA)/cache/rgb_signals'), indent=2))"
 
 # Step 2: Evaluates the 5-fold identity-disjoint deepfake detector across
 # Coherence, Coherence+PLV, and Coherence+PLV+MultiBandPivot features.
@@ -168,7 +170,7 @@ benchmark: check-drive
 # 5. TESTING & MAINTENANCE
 # ----------------------------------------------------------------------------
 
-# Runs all 123 offline unit and integration tests (no datasets or camera needed).
+# Runs all 131 offline unit and integration tests (no datasets or camera needed).
 # Treats any Python ResourceWarning as a hard failure to catch unclosed files/videos.
 test:
 	"$(PYTHON)" -W error::ResourceWarning -m unittest discover -s tests -v

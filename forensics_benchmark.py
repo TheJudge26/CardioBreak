@@ -35,6 +35,7 @@ import numpy as np
 from sklearn.metrics import accuracy_score, roc_auc_score
 
 from rppg_core import (
+    _index_rppg_rgb_cache,
     calculate_timestamp,
     create_face_landmarker,
     ensure_face_landmarker_model,
@@ -1173,28 +1174,6 @@ def load_ubfc_dataset2_ground_truth(gt_path: str | Path) -> tuple[np.ndarray, np
     return ts_sec, hr_bpm
 
 
-def _index_rppg_rgb_cache(rgb_cache_dir: str | Path | None) -> dict[int, Path]:
-    """Index existing cache/rgb_signals/*.npz entries by source video byte size."""
-    index: dict[int, Path] = {}
-    if rgb_cache_dir is None:
-        return index
-    root = Path(rgb_cache_dir)
-    if not root.is_dir():
-        return index
-    for npz_path in sorted(root.glob("*.npz")):
-        try:
-            with np.load(npz_path, allow_pickle=False) as cached:
-                if (
-                    "video_size" in cached
-                    and "smoothed_rgb_signals" in cached
-                    and "fps" in cached
-                ):
-                    index[int(cached["video_size"].item())] = npz_path
-        except Exception:
-            continue
-    return index
-
-
 def _extract_ubfc_rois_safe(
     vid_path: Path,
     model_path: str,
@@ -1260,7 +1239,7 @@ def evaluate_ubfc_dataset(
     ubfc_root: str | Path,
     model_path: str = "models/face_landmarker.task",
     cache_dir: str = "cache/ubfc_signals",
-    rgb_cache_dir: str | None = None,
+    rgb_cache_dir: str | Path | None = None,
     results_path: str | None = "cache/ubfc_results.json",
     window_durations: tuple[float, ...] = (10.0, 15.0, 30.0),
     step_sec: float = 5.0,
