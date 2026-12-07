@@ -60,6 +60,13 @@ export function cacheElements() {
   els.fallbackSecondary = $("#fallback-secondary");
   els.simFakePill = $("#sim-fake-pill");
   els.simulateFakeToggle = $("#simulate-fake-toggle");
+  els.detectorEngineWrap = $("#detector-engine-wrap");
+  els.detectorEngine = $("#detector-engine");
+  els.trainedDfdOption = $("#trained-dfd-option");
+  els.liveDetectModel = $("#live-detect-model");
+  els.liveDetectGate = $("#live-detect-gate");
+  els.liveDetectGateLabel = $("#live-detect-gate-label");
+  els.attackModelLabel = $("#attack-model-label");
   els.detectCard = $("#detect-card");
   els.detectScore = $("#detect-score");
   els.detectVerdict = $("#detect-verdict");

@@ -36,6 +36,13 @@
       </div>
 
       <div class="topbar-actions">
+        <label class="select-wrap" id="detector-engine-wrap" hidden>
+          <span class="sr-only">Scoring engine</span>
+          <select id="detector-engine" aria-label="Scoring engine">
+            <option value="proxy">Proxy · webcam</option>
+            <option value="trained_dfd" id="trained-dfd-option">Trained DFD · 51 features</option>
+          </select>
+        </label>
         <button class="ghost-button" id="upload-button" type="button" title="Analyze any local .mp4, .mkv, .avi, or .mov video">
           Upload video
         </button>
@@ -178,7 +185,7 @@
             <!-- Live M2 physiology proxy card (camera + uploaded clips) -->
             <div class="detect-card live-detect-card" id="live-detect-card" hidden>
               <div class="detect-card-head">
-                <span>Live physiology proxy</span>
+                <span id="live-detect-model">Live physiology proxy</span>
                 <span class="tiny-label" id="live-detect-status">initializing…</span>
               </div>
               <div class="detect-score-row">
@@ -188,7 +195,7 @@
               <div class="meter" aria-hidden="true">
                 <div class="meter-track"></div>
                 <div class="meter-fill" id="live-detect-fill"></div>
-                <div class="meter-gate" style="left:50%"><span>0.50 proxy gate</span></div>
+                <div class="meter-gate" id="live-detect-gate" style="left:50%"><span id="live-detect-gate-label">0.50 proxy gate</span></div>
               </div>
               <div class="feature-chips" id="live-feature-chips">
                 <span data-feature="coh">Peak Coh</span>
@@ -255,6 +262,7 @@
                 <div class="bypass-stamp" id="bypass-stamp">MEASURING</div>
               </div>
             </div>
+            <p class="attack-footnote" id="attack-model-label">Live physiology proxy · gate 0.50</p>
             <p class="attack-footnote" id="attack-footnote">Left strips biological pulse (FAKE); right injects a feathered skin pulse (TPDF) so the live detector flips to REAL.</p>
           </div>
 

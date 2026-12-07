@@ -51,6 +51,12 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--no-download-model", action="store_true", help="Do not download the Face Landmarker model")
     parser.add_argument("--check-camera", action="store_true", help="Test whether the camera opens")
     parser.add_argument("--check-only", action="store_true", help="Inspect the existing demo pack and exit")
+    parser.add_argument("--detector-weights", default=None, help="Existing portable DFD weights JSON to copy")
+    parser.add_argument(
+        "--export-detector", action="store_true",
+        help="Fit/export the 51-feature DFD model from cached m2_roi_signals (no raw video extraction)",
+    )
+    parser.add_argument("--roi-cache", default=None, help="M2 ROI cache folder for --export-detector")
     return parser.parse_args()
 
 
@@ -80,6 +86,45 @@ def _load_json(path: Path | None) -> dict[str, Any]:
         return payload if isinstance(payload, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def _prepare_detector_weights(
+    drive: Path,
+    assets_dir: Path,
+    *,
+    weights_path: str | None = None,
+    export: bool = False,
+    roi_cache: str | None = None,
+    no_copy: bool = False,
+) -> Path | None:
+    """Copy a validated portable model, or explicitly fit one from the M2 cache."""
+    from deepfake_detector import export_detector_from_roi_cache, load_detector_weights
+
+    target = assets_dir / "models" / "dfd_detector.json"
+    if export:
+        if no_copy:
+            raise ValueError("--export-detector cannot be combined with --no-copy")
+        cache = Path(roi_cache).expanduser() if roi_cache else drive / "cache" / "m2_roi_signals"
+        result = export_detector_from_roi_cache(cache, target)
+        print(f"  detector:  exported {result['num_videos']} DFD clips / {result['num_windows']} windows")
+        print(f"             identity-disjoint CV ROC-AUC: {result['video_roc_auc']:.4f}")
+        return target
+    candidates = (
+        [Path(weights_path).expanduser()] if weights_path else
+        [drive / "models" / "dfd_detector.json", config.DETECTOR_WEIGHTS_PATH]
+    )
+    source = _first_existing(candidates)
+    if source is None:
+        if weights_path:
+            raise ValueError(f"Detector weights not found: {weights_path}")
+        print("  detector:  proxy only; use --export-detector with cache/m2_roi_signals to train DFD weights")
+        return None
+    load_detector_weights(source)
+    if not no_copy and source.resolve() != target.resolve():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+    print(f"  detector:  {'validated' if no_copy else 'copied'} {source.name}")
+    return target if not no_copy else source
 
 
 def _build_dataset_index(dataset_root: Path | None) -> tuple[dict[str, dict], dict[tuple[str, str], dict]]:
@@ -520,6 +565,18 @@ def main() -> int:
     if args.check_camera:
         ok = _check_camera(config.CAMERA_INDEX)
         print(f"  camera:  {'ready' if ok else 'not available'} (index {config.CAMERA_INDEX})")
+
+    try:
+        _prepare_detector_weights(
+            drive, assets_dir,
+            weights_path=args.detector_weights,
+            export=args.export_detector,
+            roi_cache=args.roi_cache,
+            no_copy=args.no_copy,
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"  ! Could not prepare trained DFD weights: {exc}")
+        return 1
 
     print("\nNext:  python -m ui")
     return 0

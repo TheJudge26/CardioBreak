@@ -85,6 +85,9 @@ class SessionScorecard:
                 }
             if clean_det and clean_det.get("status") == "ready":
                 entry = {
+                    "scoring_mode": clean_det.get("scoring_mode", "proxy"),
+                    "model": clean_det.get("model", "Live physiology proxy"),
+                    "gate": clean_det.get("gate", 0.50),
                     "score": clean_det.get("score"),
                     "verdict": clean_det.get("verdict"),
                     "coherence": clean_det.get("coherence"),
@@ -106,6 +109,9 @@ class SessionScorecard:
             ):
                 cfg = attack_cfg or {}
                 self._data["act3"] = {
+                    "scoring_mode": clean_det.get("scoring_mode", "proxy"),
+                    "model": clean_det.get("model", "Live physiology proxy"),
+                    "gate": clean_det.get("gate", 0.50),
                     "variant": cfg.get("variant"),
                     "amplitude": cfg.get("amplitude"),
                     "target_bpm": cfg.get("target_bpm"),
@@ -125,6 +131,8 @@ class SessionScorecard:
                     else None
                 )
                 row = {
+                    "scoring_mode": clean_det.get("scoring_mode", "proxy") if clean_det else "proxy",
+                    "gate": clean_det.get("gate", 0.50) if clean_det else 0.50,
                     "preset": stress_cfg["preset"],
                     "kbps": stress_cfg["kbps"],
                     "label": stress_cfg["label"],

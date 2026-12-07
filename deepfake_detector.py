@@ -23,6 +23,7 @@ import re
 import cv2
 import numpy as np
 from scipy import signal
+from scipy.special import expit
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score,
@@ -95,6 +96,9 @@ PIVOT_FEATURE_NAMES = tuple(
         "broadband_spectral_entropy",
     )
 )
+
+DETECTOR_FEATURE_NAMES = COHERENCE_FEATURE_NAMES + SYNC_FEATURE_NAMES + PIVOT_FEATURE_NAMES
+DETECTOR_WEIGHTS_SCHEMA = 1
 
 
 # ============================================================
@@ -1074,6 +1078,188 @@ def _build_classifier_pipeline(model_type: str, seed: int) -> Pipeline:
         raise ValueError(f"Unsupported model_type: {model_type}")
 
     return Pipeline([("scaler", StandardScaler()), ("clf", clf)])
+
+
+def _detector_weight_arrays(weights: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+    """Validate a portable binary DFD model, including its exact feature ordering."""
+    try:
+        if weights["schema_version"] != DETECTOR_WEIGHTS_SCHEMA:
+            raise ValueError("Unsupported detector weights schema")
+        if weights["feature_names"] != list(DETECTOR_FEATURE_NAMES):
+            raise ValueError("Detector weights must use the ordered 51 DFD feature names")
+        if weights["classes"] != [0, 1]:
+            raise ValueError("Detector classes must be [0, 1] (real, fake)")
+        mean = np.asarray(weights["scaler"]["mean"], dtype=np.float64)
+        scale = np.asarray(weights["scaler"]["scale"], dtype=np.float64)
+        coef = np.asarray(weights["classifier"]["coef"], dtype=np.float64)
+        intercept = float(weights["classifier"]["intercept"])
+    except (KeyError, TypeError) as exc:
+        raise ValueError("Invalid portable detector weights") from exc
+    for name, values in (("mean", mean), ("scale", scale), ("coef", coef)):
+        if values.shape != (len(DETECTOR_FEATURE_NAMES),) or not np.all(np.isfinite(values)):
+            raise ValueError(f"Detector {name} must contain 51 finite values")
+    if np.any(scale <= 0) or not np.isfinite(intercept):
+        raise ValueError("Detector scales must be positive and intercept finite")
+    return mean, scale, coef, intercept
+
+
+def load_detector_weights(path: str | Path) -> dict:
+    """Read and validate JSON weights without loading pickles or sklearn objects."""
+    weights = json.loads(Path(path).read_text(encoding="utf-8"))
+    _detector_weight_arrays(weights)
+    return weights
+
+
+def save_detector_weights(
+    pipeline: Pipeline,
+    out_path: str | Path,
+    *,
+    training_metadata: dict | None = None,
+) -> dict:
+    """Export a fitted StandardScaler + binary LogisticRegression on 51 DFD features."""
+    if not isinstance(pipeline, Pipeline) or len(pipeline.steps) != 2:
+        raise ValueError("Expected a StandardScaler + LogisticRegression pipeline")
+    scaler, classifier = (step for _, step in pipeline.steps)
+    if not isinstance(scaler, StandardScaler) or not isinstance(classifier, LogisticRegression):
+        raise ValueError("Only StandardScaler + LogisticRegression can be exported")
+    if not scaler.with_mean or not scaler.with_std:
+        raise ValueError("Detector scaler must center and scale its features")
+    if (
+        not hasattr(classifier, "coef_")
+        or classifier.coef_.shape != (1, len(DETECTOR_FEATURE_NAMES))
+        or not np.array_equal(classifier.classes_, [0, 1])
+        or not hasattr(scaler, "mean_")
+    ):
+        raise ValueError("Expected a fitted binary detector with 51 features and classes [0, 1]")
+    weights = {
+        "schema_version": DETECTOR_WEIGHTS_SCHEMA,
+        "model": "dfd_logreg_51",
+        "feature_names": list(DETECTOR_FEATURE_NAMES),
+        "classes": [0, 1],
+        "scaler": {"mean": scaler.mean_.tolist(), "scale": scaler.scale_.tolist()},
+        "classifier": {
+            "coef": classifier.coef_[0].tolist(),
+            "intercept": float(classifier.intercept_[0]),
+        },
+    }
+    if training_metadata is not None:
+        weights["training"] = training_metadata
+    _detector_weight_arrays(weights)
+    path = Path(out_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(path.name + ".tmp")
+    try:
+        tmp_path.write_text(json.dumps(weights, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        tmp_path.replace(path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    return weights
+
+
+def score_detector_weights(X_51: np.ndarray, weights: dict) -> np.ndarray:
+    """Return P(fake) per row, matching ``pipeline.predict_proba(X)[:, 1]``."""
+    mean, scale, coef, intercept = _detector_weight_arrays(weights)
+    features = np.asarray(X_51, dtype=np.float64)
+    if features.ndim == 1:
+        features = features.reshape(1, -1)
+    if features.ndim != 2 or features.shape[1] != len(DETECTOR_FEATURE_NAMES):
+        raise ValueError("X_51 must have exactly 51 ordered feature columns")
+    if not np.all(np.isfinite(features)):
+        raise ValueError("X_51 contains NaN or infinite values")
+    return expit(((features - mean) / scale) @ coef + intercept)
+
+
+def export_detector_from_roi_cache(
+    cache_dir: str | Path,
+    out_path: str | Path,
+    *,
+    window_sec: float = 10.0,
+    step_sec: float = 5.0,
+    n_splits: int = 5,
+    seed: int = 42,
+) -> dict:
+    """Fit a presentation model from matched DFD v2 ROI caches, without raw videos.
+
+    Identity-disjoint CV is run before fitting the final presentation pipeline on
+    the selected traces. Its scores on those training clips are not OOF results.
+    UBFC and attacked-cache filenames are excluded by the DFD filename parser.
+    """
+    clips, signals_by_id = [], {}
+    for path in sorted(Path(cache_dir).glob("*.npz")):
+        match = re.fullmatch(r"(.+)_([0-9a-f]{16})", path.stem)
+        if match is None:
+            continue
+        stem = match.group(1)
+        if DFD_MANIPULATED_RE.fullmatch(stem):
+            folder = "DFD_manipulated_sequences"
+        elif DFD_ORIGINAL_RE.fullmatch(stem):
+            folder = "DFD_original sequences"
+        else:
+            continue
+        # Attacked outputs carry a suffix after their hash instead of ending in it.
+        if re.search(r"_variant_[a-d]$", stem):
+            continue
+        meta = parse_video_identity_metadata(Path(folder) / f"{stem}.mp4")
+        with np.load(path, allow_pickle=False) as cached:
+            if int(cached["cache_version"].item()) != ROI_CACHE_VERSION:
+                continue
+            video_size = int(cached["video_size"].item())
+        rois = load_multi_roi_cache(path, video_size)
+        if rois is None:
+            raise ValueError(f"Invalid v{ROI_CACHE_VERSION} ROI cache: {path.name}")
+        if meta["video_id"] in signals_by_id:
+            previous = signals_by_id[meta["video_id"]]
+            if previous["fps"] == rois["fps"] and all(
+                np.array_equal(previous[roi], rois[roi], equal_nan=True) for roi in ROI_NAMES
+            ):
+                continue
+            raise ValueError(f"Multiple cache configurations for {stem}; use one clean M2 cache folder")
+        clips.append(meta)
+        signals_by_id[meta["video_id"]] = rois
+
+    selected, subset_stats = build_matched_dfd_pairs(
+        clips, max_pairs=None, n_splits=n_splits, seed=seed
+    )
+    rows, labels, pairs, video_ids = [], [], [], []
+    for clip in selected:
+        coh, pivot = extract_video_window_features(
+            signals_by_id[clip["video_id"]], window_sec=window_sec, step_sec=step_sec
+        )
+        if len(coh) == 0:
+            continue
+        rows.append(np.hstack([coh, pivot]))
+        labels.extend([clip["label"]] * len(coh))
+        pairs.extend([clip] * len(coh))
+        video_ids.extend([clip["video_id"]] * len(coh))
+    if not rows:
+        raise ValueError("No valid matched DFD feature windows in the ROI cache")
+    X, y = np.vstack(rows), np.asarray(labels, dtype=np.int64)
+    evaluation = train_and_evaluate_detector(
+        X, y, pairs, video_ids=video_ids, n_splits=n_splits, seed=seed, model_type="logreg"
+    )
+    pipeline = _build_classifier_pipeline("logreg", seed)
+    pipeline.fit(X, y)
+    weights = save_detector_weights(pipeline, out_path, training_metadata={
+        "corpus": "DFD",
+        "fit": "all selected cached windows (presentation model, not OOF)",
+        "num_videos": evaluation["num_videos"],
+        "num_windows": len(X),
+        "window_sec": window_sec,
+        "step_sec": step_sec,
+        "seed": seed,
+        "n_splits": n_splits,
+        "identity_disjoint_cv_video_roc_auc": evaluation["video_roc_auc"],
+        "benchmark_decision_threshold": 0.50,
+        "benchmark_roc_auc_gate": ROC_AUC_GATE,
+        "ui_decision_threshold": 0.65,
+    })
+    return {
+        "weights": weights,
+        "num_videos": evaluation["num_videos"],
+        "num_windows": len(X),
+        "video_roc_auc": evaluation["video_roc_auc"],
+        "subset_stats": subset_stats,
+    }
 
 
 def _aggregate_video_predictions(

@@ -264,6 +264,168 @@ class TestLiveDetectorAnalyzer(unittest.TestCase):
         self.assertEqual(held["verdict"], "REAL")
 
 
+class TestTrainedDfdScoring(unittest.TestCase):
+
+    @staticmethod
+    def _write_weights(path: Path):
+        from deepfake_detector import _build_classifier_pipeline, save_detector_weights
+
+        rng = np.random.default_rng(23)
+        X = rng.normal(size=(40, 51))
+        pipeline = _build_classifier_pipeline("logreg", 42).fit(X, np.tile([0, 1], 20))
+        return save_detector_weights(pipeline, path)
+
+    def test_trained_analyzer_uses_offline_features_and_raw_probability(self):
+        from deepfake_detector import extract_video_window_features, score_detector_weights
+        from tests.test_deepfake_detector import _synthesize_roi_pulse_video
+        from ui.live_analysis import LiveDetectorAnalyzer
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            weights = self._write_weights(Path(tmpdir) / "dfd_detector.json")
+            analyzer = LiveDetectorAnalyzer(
+                scoring_mode="trained_dfd", detector_weights=weights, update_interval_sec=0.5
+            )
+            rois = _synthesize_roi_pulse_video(duration_sec=8.0, fs=30.0, seed=16)
+            with patch("ui.live_analysis.extract_video_window_features", wraps=extract_video_window_features) as extracting:
+                for i in range(240):
+                    result = analyzer.update(i / 30.0, {roi: rois[roi][i] for roi in ("forehead", "left_cheek", "right_cheek")})
+                inputs = extracting.call_args.args[0]
+                coh, pivot = extract_video_window_features(inputs, **extracting.call_args.kwargs)
+            expected = float(np.mean(score_detector_weights(np.hstack([coh, pivot]), weights)))
+            self.assertEqual(result["status"], "ready")
+            self.assertEqual(result["scoring_mode"], "trained_dfd")
+            self.assertAlmostEqual(result["score"], expected, delta=0.00005)
+            self.assertEqual(result["gate"], 0.65)
+            self.assertEqual(result["verdict"], "FAKE" if expected >= 0.65 else "REAL")
+            held = analyzer.update(8.0, None, signal_quality="low")
+            self.assertEqual(held["score"], result["score"])
+            analyzer.set_scoring_mode("proxy")
+            self.assertEqual(analyzer.update(8.1, None)["status"], "buffering")
+            self.assertEqual(analyzer.gate, 0.50)
+
+            incomplete = LiveDetectorAnalyzer(scoring_mode="trained_dfd", detector_weights=weights)
+            for i in range(240):
+                partial = incomplete.update(i / 30.0, {"forehead": rois["forehead"][i], "left_cheek": rois["left_cheek"][i]})
+            self.assertEqual(partial["status"], "buffering")
+            self.assertIsNone(partial["score"])
+
+    def test_detector_api_selects_models_atomically_and_resets_both_sides(self):
+        from ui.app import create_app
+        from ui.capture import PreviewWorker
+        from ui.manifest import DemoManifest
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            assets = Path(tmpdir) / "assets"
+            self._write_weights(assets / "models" / "dfd_detector.json")
+            manifest = DemoManifest.load(assets_dir=assets)
+            worker = PreviewWorker(manifest)
+            with TestClient(create_app(manifest, worker)) as client:
+                self.assertEqual(client.get("/api/state").json()["detector_config"]["scoring_mode"], "proxy")
+                response = client.post("/api/detector-config", json={"scoring_mode": "trained_dfd"})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["detector_config"]["gate"], 0.65)
+                for name in ("_live_detector", "_live_detector_attacked", "_clip_detector_left", "_clip_detector_right"):
+                    self.assertEqual(getattr(worker, name).scoring_mode, "trained_dfd")
+                self.assertEqual(client.post("/api/detector-config", json={"scoring_mode": "unknown"}).status_code, 422)
+                # Existing callers can still toggle the simulator without specifying an engine.
+                self.assertTrue(client.post("/api/detector-config", json={"simulate_deepfake": True}).json()["simulate_deepfake"])
+                reset = client.post("/api/restart").json()["state"]
+                self.assertEqual(reset["detector_config"]["scoring_mode"], "proxy")
+
+            for corrupt in (False, True):
+                isolated_assets = Path(tmpdir) / f"unavailable-{corrupt}"
+                if corrupt:
+                    target = isolated_assets / "models" / "dfd_detector.json"
+                    target.parent.mkdir(parents=True)
+                    target.write_text('{"schema_version": 99}', encoding="utf-8")
+                with patch("ui.config.DETECTOR_WEIGHTS_PATH", Path(tmpdir) / "missing.json"):
+                    empty_manifest = DemoManifest.load(assets_dir=isolated_assets)
+                    missing_worker = PreviewWorker(empty_manifest)
+                    with TestClient(create_app(empty_manifest, missing_worker)) as client:
+                        response = client.post("/api/detector-config", json={"scoring_mode": "trained_dfd", "simulate_deepfake": True})
+                        self.assertEqual(response.status_code, 409)
+                        state = client.get("/api/state").json()
+                        self.assertEqual(state["detector_config"]["scoring_mode"], "proxy")
+                        self.assertFalse(state["simulate_deepfake"])
+
+    def test_uploaded_and_prepared_clips_use_trained_scores_on_both_sides(self):
+        from ui.capture import PreviewWorker
+        from ui.manifest import DemoManifest
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "assets"
+            self._write_weights(assets / "models" / "dfd_detector.json")
+            video = root / "pulse.avi"
+            writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"MJPG"), 20.0, (160, 120))
+            self.assertTrue(writer.isOpened())
+            try:
+                for i in range(145):
+                    frame = _make_synthetic_face_frame(160, 120).astype(np.float64)
+                    frame[:, :, 1] += 2.5 * np.sin(2 * np.pi * 1.2 * i / 20.0)
+                    writer.write(np.clip(frame, 0, 255).astype(np.uint8))
+            finally:
+                writer.release()
+            with patch("ui.capture.create_face_landmarker", return_value=_MockLandmarker()), patch(
+                "ui.capture.mp", SimpleNamespace(Image=lambda **kw: kw, ImageFormat=SimpleNamespace(SRGB=1))
+            ):
+                worker = PreviewWorker(DemoManifest.load(assets_dir=assets), width=160, height=120)
+                try:
+                    worker.set_detector_config(scoring_mode="trained_dfd")
+                    worker.save_and_activate_upload(video.read_bytes(), "pulse.avi", act=2)
+                    worker._apply_pending()
+                    for _ in range(140):
+                        self.assertTrue(worker._process_single())
+                    state = worker.state()
+                    self.assertEqual(state["detector_features"]["status"], "ready")
+                    self.assertEqual(state["session_log"]["act2_uploaded"]["scoring_mode"], "trained_dfd")
+
+                    worker.set_act(3)
+                    worker._apply_pending()
+                    for _ in range(140):
+                        self.assertTrue(worker._process_uploaded_attack())
+                    state = worker.state()
+                    for side in ("clean_detector", "attacked_detector"):
+                        self.assertEqual(state["live_attack"][side]["status"], "ready")
+                        self.assertEqual(state["live_attack"][side]["scoring_mode"], "trained_dfd")
+
+                    worker.set_source({"mode": "clip", "path": str(video)})
+                    worker._apply_pending()
+                    for _ in range(140):
+                        self.assertTrue(worker._process_single())
+                    self.assertEqual(worker.state()["detector_features"]["scoring_mode"], "trained_dfd")
+
+                    worker.set_source({"mode": "compare", "left_path": str(video), "right_path": str(video)})
+                    worker._apply_pending()
+                    for _ in range(140):
+                        self.assertTrue(worker._process_compare())
+                    attack = worker.state()["live_attack"]
+                    self.assertEqual(attack["clean_detector"]["status"], "ready")
+                    self.assertEqual(attack["clean_detector"]["score"], attack["attacked_detector"]["score"])
+                finally:
+                    worker.stop()
+
+    def test_prepare_copies_valid_weights_and_explicit_export_uses_roi_cache(self):
+        from contextlib import redirect_stdout
+        import io
+        from ui.prepare_demo import _prepare_detector_weights
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source = root / "drive" / "models" / "dfd_detector.json"
+            weights = self._write_weights(source)
+            assets = root / "assets"
+            with redirect_stdout(io.StringIO()):
+                target = _prepare_detector_weights(root / "drive", assets)
+            self.assertEqual(json.loads(target.read_text(encoding="utf-8")), weights)
+            with patch("deepfake_detector.export_detector_from_roi_cache") as exporting, redirect_stdout(io.StringIO()):
+                exporting.return_value = {"num_videos": 6, "num_windows": 12, "video_roc_auc": 0.8}
+                _prepare_detector_weights(root / "drive", assets, export=True)
+                self.assertEqual(exporting.call_args.args[0], root / "drive" / "cache" / "m2_roi_signals")
+            with self.assertRaises(ValueError):
+                _prepare_detector_weights(root / "drive", assets, export=True, no_copy=True)
+
+
 class TestLivePulseInjector(unittest.TestCase):
     """Tests for real-time feathered-skin synthetic pulse injection (Variants A/B/C)."""
 

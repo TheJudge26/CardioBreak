@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from collections import deque
 import math
-from typing import Any
+from pathlib import Path
+from typing import Any, Literal
 
 import cv2
 import numpy as np
@@ -24,6 +25,9 @@ from deepfake_detector import (
     compute_coherence_features,
     compute_cross_roi_sync_features,
     compute_spectral_pivot_features,
+    extract_video_window_features,
+    load_detector_weights,
+    score_detector_weights,
 )
 from pulse_attacker import (
     DEFAULT_HEMOGLOBIN_WEIGHTS,
@@ -240,11 +244,11 @@ def _narrowband_filter(sig: np.ndarray, fs: float, center_hz: float, half_bw_hz:
 
 
 class LiveDetectorAnalyzer:
-    """Webcam-calibrated 6-feature multi-ROI physiology proxy (0.50 gate).
+    """Selectable webcam proxy or exported 51-feature DFD LogisticRegression.
 
-    Reuses ``deepfake_detector`` coherence, narrowband PLV, and spectral pivot
-    primitives over sliding live frames; distinct from the offline 51-feature
-    DFD LogisticRegression model (0.65 gate).
+    Proxy scoring uses a 0.50 gate and EMA. Trained scoring reports the raw
+    classifier probability with a 0.65 presentation threshold; the offline
+    benchmark's 0.65 ROC-AUC gate and 0.50 voting threshold are separate.
     """
 
     def __init__(
@@ -255,6 +259,9 @@ class LiveDetectorAnalyzer:
         update_interval_sec: float = 1.0,
         gate: float = 0.50,
         score_ema_alpha: float = 0.35,
+        scoring_mode: Literal["proxy", "trained_dfd"] = "proxy",
+        detector_weights: dict[str, Any] | None = None,
+        weights_path: str | Path | None = None,
     ) -> None:
         if window_sec < 4.0:
             raise ValueError(f"window_sec must be >= 4.0 (got {window_sec})")
@@ -269,11 +276,42 @@ class LiveDetectorAnalyzer:
         self.update_interval_sec = float(update_interval_sec)
         self.gate = float(gate)
         self.score_ema_alpha = float(score_ema_alpha)
+        self._proxy_gate = self.gate
+        self.scoring_mode = "proxy"
+        self._detector_weights = detector_weights
+        self._weights_path = Path(weights_path) if weights_path is not None else None
 
         self._buffer: deque[tuple[float, dict[str, np.ndarray]]] = deque()
         self._last_eval_ts: float | None = None
         self._last_result: dict[str, Any] | None = None
         self._ema_score: float | None = None
+        self.set_scoring_mode(scoring_mode)
+
+    def set_scoring_mode(self, scoring_mode: str) -> None:
+        """Validate the selected model before resetting buffered scores."""
+        if scoring_mode not in ("proxy", "trained_dfd"):
+            raise ValueError(f"Unsupported scoring_mode: {scoring_mode}")
+        if scoring_mode == "trained_dfd":
+            weights = self._detector_weights
+            if weights is None:
+                if self._weights_path is None or not self._weights_path.is_file():
+                    raise ValueError("Trained DFD weights are unavailable. Prepare models/dfd_detector.json first.")
+                weights = load_detector_weights(self._weights_path)
+            # Validate the full schema even while the analyzer is still buffering.
+            score_detector_weights(np.empty((0, 51)), weights)
+            self._detector_weights = weights
+        if scoring_mode != self.scoring_mode:
+            self.scoring_mode = scoring_mode
+            self.reset()
+        self.gate = 0.65 if scoring_mode == "trained_dfd" else self._proxy_gate
+
+    def model_info(self) -> dict[str, Any]:
+        """Telemetry shared by buffering, held, and ready model states."""
+        return {
+            "scoring_mode": self.scoring_mode,
+            "model": "DFD LogisticRegression · 51 features" if self.scoring_mode == "trained_dfd" else "Live physiology proxy",
+            "gate": self.gate,
+        }
 
     def reset(self, *, keep_last_result: bool = False) -> None:
         """Clear accumulated multi-ROI buffers (optionally holding last verdict across loops)."""
@@ -293,7 +331,7 @@ class LiveDetectorAnalyzer:
             "progress": round(float(np.clip(progress, 0.0, 0.99)), 3),
             "score": None,
             "verdict": None,
-            "gate": self.gate,
+            **self.model_info(),
             "coherence": None,
             "coherence_contrast": None,
             "plv": None,
@@ -374,6 +412,7 @@ class LiveDetectorAnalyzer:
         broadband_pulses: dict[str, np.ndarray] = {}
         roi_bpms: dict[str, float] = {}
         roi_snrs: list[float] = []
+        uniform_rois: dict[str, np.ndarray] = {}
 
         for roi in ROI_NAMES:
             roi_ts = [item[0] for item in self._buffer if roi in item[1]]
@@ -387,6 +426,7 @@ class LiveDetectorAnalyzer:
             ])
             if np.any(np.mean(uniform_rgb, axis=0) <= 1e-6):
                 continue
+            uniform_rois[roi] = uniform_rgb
             try:
                 cardiac = extract_pos(
                     uniform_rgb,
@@ -488,7 +528,20 @@ class LiveDetectorAnalyzer:
             + 0.08 * spectral_sharpness
         )
         raw_fake_score = float(np.clip(1.0 - realness, 0.0, 1.0))
-        if self._ema_score is None:
+        if self.scoring_mode == "trained_dfd":
+            if len(uniform_rois) != len(ROI_NAMES):
+                return self._buffering_payload(0.95, num_rois=len(uniform_rois))
+            coh, pivot = extract_video_window_features(
+                {**uniform_rois, "fps": self.target_fs},
+                window_sec=self.window_sec,
+                step_sec=self.window_sec,
+            )
+            if len(coh) == 0:
+                return self._buffering_payload(0.95, num_rois=len(uniform_rois))
+            smoothed_score = float(np.mean(score_detector_weights(
+                np.hstack([coh, pivot]), self._detector_weights
+            )))
+        elif self._ema_score is None:
             smoothed_score = raw_fake_score
         else:
             smoothed_score = (
@@ -503,7 +556,7 @@ class LiveDetectorAnalyzer:
             "progress": 1.0,
             "score": round(smoothed_score, 4),
             "verdict": verdict,
-            "gate": self.gate,
+            **self.model_info(),
             "coherence": round(mean_coh, 4),
             "coherence_contrast": round(mean_contrast, 4),
             "plv": round(mean_plv, 4),
