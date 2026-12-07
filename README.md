@@ -47,14 +47,16 @@ CardioBreak/
     ├── test_deepfake_detector.py    # Detector, SVM calibration, portable weights & splits (24 tests)
     ├── test_pulse_attacker.py       # Adversarial TPDF, FFV1 & OOF attack tests (7 tests)
     ├── test_forensics_benchmark.py  # Benchmark, corneal, bitrate & demo UI tests (13 tests)
-    └── test_ui.py                   # Live Forensic Lab API, WebSocket, DSP & H.264 tests (41 tests)
+    └── test_ui.py                   # Live Forensic Lab API, pipelines, WebSocket & H.264 (43 tests)
 ```
+
+The web console's `PreviewWorker` in `ui/capture.py` owns capture handles, source transitions, locks, uploads, and MJPEG publishing. `ui/camera_pipeline.py` handles camera frame analysis and rendering; `ui/clip_pipeline.py` handles single clips, uploaded attacks, JPEG/H.264 stress, and prepared comparison pairs. Both operate on the worker's existing state, so source-generation checks and analysis buffers remain shared. Telemetry formatting, upload storage, and H.264 encoding retain their dedicated `telemetry.py`, `uploads.py`, and `compression.py` helpers. Run `make test-ui` for the `43` UI/API/pipeline tests with every Python warning treated as an error.
 
 ---
 
 ## Quick Start (Local — No Datasets Required)
 
-> **Python Note:** The project's `.venv` uses `Python 3.12` for MediaPipe and the FastAPI/Uvicorn console. The `137` offline tests mock MediaPipe calls and require no datasets or camera. Codec tests use the real FFmpeg executable bundled with `imageio-ffmpeg`. `make test` treats both `ResourceWarning` and `FutureWarning` as errors. Current Starlette test clients use `httpx2`; requirements also retain `httpx` for older FastAPI/Starlette versions.
+> **Python Note:** The project's `.venv` uses `Python 3.12` for MediaPipe and the FastAPI/Uvicorn console. The `139` offline tests mock MediaPipe calls and require no datasets or camera. Codec tests use the real FFmpeg executable bundled with `imageio-ffmpeg`. `make test` treats both `ResourceWarning` and `FutureWarning` as errors. Current Starlette test clients use `httpx2`; requirements also retain `httpx` for older FastAPI/Starlette versions.
 
 ### 1. Set Up Environment
 ```powershell
@@ -151,7 +153,7 @@ Offline RBF and linear SVM training uses `StandardScaler` followed by `Calibrate
 
 The calibration fold count is chosen from each identity-disjoint training fold: three when each class has at least three windows, or two when the minority count is two. With only one minority-class window, the fold uses the existing balanced logistic model (`C=0.2`), because held-out SVM calibration cannot fit that sample. Results include `fold_classifiers` with the actual classifier, calibration method/fold count, and any fallback reason. Held-out evaluation identities are excluded from fitting and calibration.
 
-Fresh SVM runs can produce different probabilities and metrics from the former libsvm calibration. The published logistic-regression results and the exported DFD JSON model retain their existing values. The test suite checks calibrated probabilities, small splits, repeatability, and the older-signature fallback with `FutureWarning` treated as an error. The full `137`-test suite also passes with `PYTHONWARNINGS=error`, treating every Python warning as an error.
+Fresh SVM runs can produce different probabilities and metrics from the former libsvm calibration. The published logistic-regression results and the exported DFD JSON model retain their existing values. The test suite checks calibrated probabilities, small splits, repeatability, and the older-signature fallback with `FutureWarning` treated as an error. Use `PYTHONWARNINGS=error` with `make test` to treat every Python warning as an error.
 
 ### Interactive Viewer Controls (`webcam_demo.py`)
 Inside the viewer window, you can use either mouse clicks or keyboard shortcuts:
@@ -280,7 +282,8 @@ Run `make help` anytime to see every shortcut defined in [Makefile](Makefile):
 | `make detector` | Run 5-fold identity-disjoint deepfake detector | `MAX_PAIRS=80`, reuses `m2_roi_signals` |
 | `make attack` | Run adversarial pulse injection bypass test | `MAX_CLIPS=2` (`MAX_CLIPS=36` for all) |
 | `make benchmark` | Run corneal, bitrate, window sweeps & plot generation | Saves locally under `cache/` & `figures/` |
-| `make test` | Run all `137` offline tests (`ResourceWarning` / `FutureWarning` = error) | No datasets needed |
+| `make test` | Run all `139` offline tests (`ResourceWarning` / `FutureWarning` = error) | No datasets needed |
+| `make test-ui` | Run all `43` UI/API/pipeline tests (all Python warnings = error) | Covers source-switch races, WebSocket/MJPEG streams, trained scoring, H.264 and cleanup |
 | `make test-fast` | Run `13` benchmark & live demo UI tests (`~20s`) | Quick check |
 | `make test-h264` | Run `6` focused real H.264, playback, cleanup & cancellation checks | Uses bundled FFmpeg; no datasets needed |
 | `make clean` | Clean local `__pycache__`, `cache/`, local test `.mkv`s | Never touches `G:` |
