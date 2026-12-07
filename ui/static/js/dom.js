@@ -140,6 +140,10 @@ export function cacheElements() {
   els.stressInputGroup = $("#stress-input-group");
   els.stressPresetGroup = $("#stress-preset-group");
   els.stressWindowGroup = $("#stress-window-group");
+  els.stressCodecWrap = $("#stress-codec-wrap");
+  els.stressCodec = $("#stress-codec");
+  els.stressH264Option = $("#stress-h264-option");
+  els.stressCodecStatus = $("#stress-codec-status");
   els.pause4 = $("#pause-4");
   els.pause4Label = $("#pause-4-label");
   els.backToAttack = $("#back-to-attack");

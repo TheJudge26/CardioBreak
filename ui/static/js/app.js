@@ -166,6 +166,11 @@ function bindEvents() {
       toast(error.message || "Could not select scoring engine.", "error");
     }
   });
+  els.stressCodec.addEventListener("change", async () => {
+    state.stressCodec = els.stressCodec.value;
+    if (state.stressCodec === "h264") state.stressInput = "raw";
+    await pushStressConfig();
+  });
   els.cameraSelect.addEventListener("change", onCameraDeviceChange);
   els.mirrorToggle.addEventListener("click", toggleMirror);
   els.useDemoClip.addEventListener("click", useDemoClip);
@@ -376,6 +381,7 @@ async function pushStressConfig(quiet = false) {
       preset: state.stressPreset,
       input_mode: state.stressInput,
       window_sec: state.stressWindowSec,
+      codec: state.stressCodec,
     });
     renderServerState(server);
     if (!quiet) {
@@ -385,6 +391,9 @@ async function pushStressConfig(quiet = false) {
       );
     }
   } catch (error) {
+    state.stressCodec = state.server?.stress_config?.codec || "jpeg";
+    state.stressInput = state.server?.stress_config?.input_mode || "raw";
+    updateControlButtons();
     if (!quiet) toast(error.message, "error");
   }
 }
@@ -972,6 +981,7 @@ function renderServerState(server) {
     }
   }
   if (server.stress_config) {
+    state.stressCodec = server.stress_config.codec || "jpeg";
     if (server.stress_config.preset) state.stressPreset = server.stress_config.preset;
     if (server.stress_config.input_mode) state.stressInput = server.stress_config.input_mode;
     if (server.stress_config.window_sec != null) {

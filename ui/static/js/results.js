@@ -210,7 +210,7 @@ function renderM4Detail(m4, log) {
           .filter((row) => !liveSweep.some((r) => r.preset === row.preset && r.input_mode === "injected"))
           .map((row) => formatSweepRow("Live inj", row)),
       ].join("")
-    : '<p class="detail-note">Switch to <strong>Live Stress</strong> to sweep 4M → 250k live on your webcam and plot your own degradation points here.</p>';
+    : '<p class="detail-note">Switch to <strong>Live Stress</strong> for Fast JPEG Sim on camera or clips. Upload a video and select Real H.264 yuv420p to verify temporal compression artifacts.</p>';
   els.detailSideCard.innerHTML = `
     <h4>Window &amp; Corneal Limits</h4>
     ${winRows}

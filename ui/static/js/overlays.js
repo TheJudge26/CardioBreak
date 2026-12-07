@@ -162,6 +162,23 @@ export function updateControlButtons() {
   els.stressInputGroup.hidden = !inStress;
   els.stressPresetGroup.hidden = !inStress;
   els.stressWindowGroup.hidden = !inStress;
+  els.stressCodecWrap.hidden = !inStress;
+  els.stressCodecStatus.hidden = !inStress;
+  els.stressCodec.value = state.stressCodec;
+  els.stressH264Option.disabled = !uploaded;
+  els.stressCodec.title = uploaded ? "Choose compression for this uploaded clip" : "Upload a video to enable Real H.264";
+  $$(".segment[data-stress-input]").forEach((btn) => {
+    btn.disabled = state.stressCodec === "h264" && btn.dataset.stressInput === "injected";
+  });
+  const compression = state.server?.stress_config || {};
+  const codecLabel = compression.codec_label || "Fast JPEG Sim";
+  els.stressCodecStatus.textContent = compression.encode_status === "encoding"
+    ? `Encoding H.264 · target ${compression.target_bitrate_kbps} kbps…`
+    : compression.encode_status === "error"
+      ? "H.264 failed · select Fast JPEG Sim to continue"
+      : compression.file_bitrate_kbps != null
+        ? `${codecLabel} · target ${compression.target_bitrate_kbps} kbps · file avg ${Number(compression.file_bitrate_kbps).toFixed(0)} kbps`
+        : codecLabel;
   els.pause4.hidden = !inStress;
   els.backToAttack.hidden = inStress;
   els.exportSession.hidden = inStress;
@@ -220,6 +237,7 @@ export function setRunStatus(label, tone) {
 export function updateRunStatus(server) {
   if (server.status === "error") return setRunStatus("Needs attention", "error");
   if (server.status === "opening") return setRunStatus("Opening source", "warn");
+  if (server.status === "encoding") return setRunStatus("Encoding H.264", "warn");
   if (server.paused) return setRunStatus("Paused", "warn");
   if (server.mode === "camera" || server.mode === "live_attack" || server.mode === "live_stress") {
     if (server.status === "ready") {
@@ -709,7 +727,7 @@ export function updateLiveStressOverlay(server) {
   els.stressRightTag.textContent = preset === "clean"
     ? "UNCOMPRESSED · 4M"
     : `COMPRESSED · ${preset.toUpperCase()}`;
-  els.stressRightSub.textContent = `${label} · ${winSec} s window`;
+  els.stressRightSub.textContent = `${scfg.codec_label || "Fast JPEG Sim"} · ${label} · ${winSec} s window`;
 
   if (ls.psnr_db != null) {
     const qual = ls.psnr_db < 30 ? "heavy artifacts" : (ls.psnr_db < 36 ? "visible loss" : "moderate loss");
@@ -754,7 +772,12 @@ export function updateLiveStressOverlay(server) {
   els.stressDock.classList.toggle("is-degraded", ready && degraded);
   els.stressDock.classList.toggle("is-intact", ready && !lost && !degraded);
 
-  if (!ready) {
+  if (scfg.encode_status === "encoding" || scfg.encode_status === "error") {
+    els.stressStamp.textContent = scfg.encode_status === "error" ? "ENCODE FAILED" : "ENCODING";
+    els.stressFootnote.textContent = scfg.encode_error ||
+      "Preparing the H.264 clip in the background. Playback starts with matching frames when encoding finishes.";
+    els.stressPsnrPill.textContent = "Waiting for H.264 verification…";
+  } else if (!ready) {
     els.stressStamp.textContent = "MEASURING";
     els.stressFootnote.textContent =
       `Buffering clean vs ${label} (${winSec}s window). Switch presets 4M → 250k to sweep live compression collapse.`;

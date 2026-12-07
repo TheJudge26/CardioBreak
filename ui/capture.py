@@ -33,6 +33,7 @@ from .live_analysis import (
     evaluate_signal_quality,
 )
 from .manifest import DemoManifest
+from .compression import H264ClipEncoder
 from .session_log import SessionScorecard
 from .telemetry import (
     apply_dual_clip_hold,
@@ -137,6 +138,9 @@ class PreviewWorker:
         self._stress_preset = "500k"
         self._stress_input = "raw"
         self._stress_window_sec = 10.0
+        self._stress_codec = "jpeg"
+        self._h264_encoder = H264ClipEncoder()
+        self._h264_capture: cv2.VideoCapture | None = None
         self._last_stress_psnr_db: float | None = None
         self._scorecard = SessionScorecard()
 
@@ -193,6 +197,7 @@ class PreviewWorker:
             thread.join(timeout=2.0)
         self._close_captures()
         self._close_camera()
+        self._clear_h264_encode()
         self._cleanup_upload_dir()
         with self._mp_lock:
             if self._landmarker is not None:
@@ -279,13 +284,54 @@ class PreviewWorker:
 
     def _stress_config_dict(self) -> dict[str, Any]:
         meta = STRESS_PRESETS[self._stress_preset]
+        encoded = self._h264_encoder.snapshot()
+        encoded.pop("output_path", None)  # Internal temporary paths never enter API telemetry.
         return {
             "preset": self._stress_preset,
             "kbps": meta["kbps"],
             "label": meta["label"],
             "input_mode": self._stress_input,
             "window_sec": self._stress_window_sec,
+            "codec": self._stress_codec,
+            "codec_label": "Real H.264 yuv420p" if self._stress_codec == "h264" else "Fast JPEG Sim",
+            "pixel_format": "yuv420p" if self._stress_codec == "h264" else None,
+            "target_bitrate_kbps": meta["kbps"] if self._stress_codec == "h264" and self._stress_preset != "clean" else None,
+            "file_bitrate_kbps": None,
+            "encoded_size_bytes": None,
+            "encoded_duration_sec": None,
+            **encoded,
         }
+
+    def _clear_h264_encode(self) -> None:
+        """Release decoding before canceling/unlinking Windows temporary MP4s."""
+        if self._h264_capture is not None:
+            self._h264_capture.release()
+            self._h264_capture = None
+        self._h264_encoder.clear()
+
+    def _request_h264_encode(self) -> None:
+        spec = self._pending_source if self._pending_source is not None else self._spec
+        if (
+            self._stress_codec == "h264" and self._stress_preset != "clean"
+            and spec and spec.get("mode") == "uploaded_stress"
+        ):
+            self._h264_encoder.request(spec["path"], STRESS_PRESETS[self._stress_preset]["kbps"])
+
+    def _reset_clip_stress(self) -> None:
+        """Restart both sides so codec/bitrate changes cannot reuse prior measurements."""
+        for capture in (self._cap_left, self._h264_capture):
+            if capture is not None:
+                capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
+        self._frame_index = 0
+        self._prev_left = None
+        if self._tracker_left is not None:
+            self._tracker_left.reset()
+        if self._tracker_right is not None:
+            self._tracker_right.reset()
+        self._clip_detector_left.reset()
+        self._clip_detector_right.reset()
+        self._clip_held.clear()
+        self._last_stress_psnr_db = None
 
     def _uploaded_public(self) -> dict[str, Any] | None:
         return self._uploads.public_info()
@@ -338,12 +384,15 @@ class PreviewWorker:
         preset: str | None = None,
         input_mode: str | None = None,
         window_sec: float | None = None,
+        codec: str | None = None,
     ) -> dict[str, Any]:
         """Update Act 4 live compression stress preset, input source, or analysis window."""
         if preset is not None and preset not in STRESS_PRESETS:
             raise ValueError(f"Unsupported stress preset: {preset}")
         if input_mode is not None and input_mode not in ("raw", "injected"):
             raise ValueError(f"Unsupported stress input_mode: {input_mode}")
+        if codec is not None and codec not in ("jpeg", "h264"):
+            raise ValueError(f"Unsupported stress codec: {codec}")
         w_val: float | None = None
         if window_sec is not None:
             w_val = float(window_sec)
@@ -355,16 +404,38 @@ class PreviewWorker:
                 prev_preset = self._stress_preset
                 prev_input = self._stress_input
                 prev_window = self._stress_window_sec
+                prev_codec = self._stress_codec
+                selected_codec = codec if codec is not None else self._stress_codec
+                selected_input = input_mode if input_mode is not None else self._stress_input
+                spec = self._pending_source if self._pending_source is not None else self._spec
+                if selected_codec == "h264":
+                    if not spec or spec.get("mode") != "uploaded_stress":
+                        raise ValueError("Real H.264 requires an uploaded video in Act 4 Live Stress.")
+                    if selected_input == "injected":
+                        if input_mode == "injected":
+                            raise ValueError("Real H.264 encodes the uploaded clip as-is. Upload an attacked clip or select Fast JPEG Sim for live injection.")
+                        selected_input = "raw"
+                self._stress_codec = selected_codec
 
                 if preset is not None:
                     self._stress_preset = preset
-                if input_mode is not None:
-                    self._stress_input = input_mode
+                self._stress_input = selected_input
                 if w_val is not None:
                     self._stress_window_sec = w_val
 
                 active_mode = (self._spec or {}).get("mode")
                 in_stress = active_mode in ("live_stress", "uploaded_stress")
+                encode_changed = self._stress_codec != prev_codec or (
+                    self._stress_preset != prev_preset and self._stress_codec == "h264"
+                )
+                if encode_changed:
+                    self._source_gen += 1
+                    self._clear_h264_encode()
+                    self._reset_clip_stress()
+                    self._request_h264_encode()
+                    # Codec sweeps must not combine JPEG simulation with H.264 measurements.
+                    if self._stress_codec != prev_codec:
+                        self._scorecard.clear()
 
                 if self._stress_window_sec != prev_window:
                     win = self._stress_window_sec
@@ -385,11 +456,13 @@ class PreviewWorker:
                         window_sec=win,
                         min_seconds=self._clip_detector_left.min_seconds,
                         update_interval_sec=0.8,
+                        target_fs=self._clip_detector_left.target_fs,
                     )
                     self._clip_detector_right = self._new_detector(
                         window_sec=win,
                         min_seconds=self._clip_detector_right.min_seconds,
                         update_interval_sec=0.8,
+                        target_fs=self._clip_detector_right.target_fs,
                     )
                     self._clip_held.clear()
                     self._last_stress_psnr_db = None
@@ -408,7 +481,18 @@ class PreviewWorker:
                 scfg = self._stress_config_dict()
                 self._state["stress_config"] = scfg
                 self._state["pulse_window_sec"] = self._pulse_window_sec
-                if isinstance(self._state.get("live_stress"), dict):
+                if encode_changed:
+                    self._state["live_stress"] = build_stress_payload(scfg, active=False)
+                    self._state["detector_features"] = None
+                    self._state["detector_score"] = None
+                    self._state["detector_verdict"] = None
+                    self._state["right_bpm"] = None
+                    self._state["right_snr_db"] = None
+                    self._state["right_spectrum"] = compute_cardiac_spectrum(None)
+                    self._state["session_log"] = self._scorecard.snapshot()
+                    self._state["status"] = "encoding" if scfg["encode_status"] == "encoding" else "buffering"
+                    self._state["error"] = None
+                elif isinstance(self._state.get("live_stress"), dict):
                     self._state["live_stress"] = {**self._state["live_stress"], **scfg}
                 return dict(self._state)
 
@@ -523,9 +607,10 @@ class PreviewWorker:
             old = self._uploads.set_active(uploaded_info)
             target_act = max(1, min(int(act), 4)) if act is not None else self._active_act
             self._active_act = target_act
-        self._uploads.unlink_clip(old)
         spec = self._build_uploaded_spec(uploaded_info, target_act)
-        return self.set_source(spec)
+        state = self.set_source(spec)
+        self._uploads.unlink_clip(old)
+        return state
 
     def save_and_activate_upload(
         self,
@@ -552,14 +637,16 @@ class PreviewWorker:
             cam_source = self._camera_source
             act = self._active_act
             variant = self._live_injector.variant
-        self._uploads.unlink_clip(old)
         if cam_started:
             kind = "live_stress" if act == 4 else ("live_attack" if act == 3 else "camera")
             spec = self.manifest.resolve(None, kind, variant)
             if spec is not None:
                 spec["camera_source"] = cam_source
-            return self.set_source(spec)
-        return self.set_source(None)
+            state = self.set_source(spec)
+        else:
+            state = self.set_source(None)
+        self._uploads.unlink_clip(old)
+        return state
 
     def set_detector_config(
         self,
@@ -684,6 +771,7 @@ class PreviewWorker:
                 self._live_injector.reset()
                 self._deepfake_sim.reset()
                 self._stress_preset = "500k"
+                self._stress_codec = "jpeg"
                 self._stress_input = "raw"
                 self._stress_window_sec = 10.0
                 self._pulse_window_sec = 15.0
@@ -700,15 +788,21 @@ class PreviewWorker:
                 cam_started = self._camera_started
                 cam_source = self._camera_source
 
-            self._uploads.unlink_clip(old_upload)
             selected = self.manifest.resolve(None, "camera") if cam_started else None
             if selected is not None and cam_source:
                 selected["camera_source"] = cam_source
-            return self.set_source(selected)
+            state = self.set_source(selected)
+            self._uploads.unlink_clip(old_upload)
+            return state
 
     def set_source(self, spec: dict[str, Any] | None) -> dict[str, Any]:
         with self._analysis_lock:
             with self._lock:
+                self._clear_h264_encode()
+                if self._stress_codec == "h264":
+                    self._scorecard.clear()
+                if spec is None or spec.get("mode") != "uploaded_stress":
+                    self._stress_codec = "jpeg"
                 self._source_gen += 1
                 normalized = dict(spec) if spec is not None else {"mode": "idle"}
                 mode = normalized.get("mode", "idle")
@@ -764,12 +858,15 @@ class PreviewWorker:
                             "uploaded_clip": self._uploaded_public(),
                             "attack_config": self._attack_config_dict(),
                             "stress_config": self._stress_config_dict(),
+                            "live_stress": build_stress_payload(self._stress_config_dict(), active=False),
                             "session_log": self._scorecard.snapshot(),
                             "seq": self._seq,
                         }
                         return dict(self._state)
 
+                self._close_captures()
                 self._pending_source = normalized
+                self._request_h264_encode()
                 if spec is None or mode == "idle":
                     self._close_captures()
                     self._spec = None
@@ -858,11 +955,20 @@ class PreviewWorker:
 
     def snapshot(self) -> tuple[bytes | None, dict[str, Any], int]:
         with self._lock:
+            self._refresh_stress_telemetry()
             return self._latest_jpeg, dict(self._state), self._seq
 
     def state(self) -> dict[str, Any]:
         with self._lock:
+            self._refresh_stress_telemetry()
             return dict(self._state)
+
+    def _refresh_stress_telemetry(self) -> None:
+        """Reflect background completion while playback is paused or not yet started."""
+        scfg = self._stress_config_dict()
+        self._state["stress_config"] = scfg
+        if isinstance(self._state.get("live_stress"), dict):
+            self._state["live_stress"] = {**self._state["live_stress"], **scfg}
 
     def blank_jpeg(self) -> bytes:
         with self._lock:
@@ -1000,6 +1106,7 @@ class PreviewWorker:
         mode = (self._spec or {}).get("mode", "idle")
         self._spec = None
         self._close_captures()
+        self._clear_h264_encode()
         if mode in ("camera", "live_attack", "live_stress"):
             self._close_camera()
             self._camera_started = False
@@ -1799,13 +1906,33 @@ class PreviewWorker:
 
     def _process_uploaded_stress(self) -> bool:
         """Run Act 4 live compression stress comparison on an uploaded video clip."""
+        with self._analysis_lock:
+            using_h264 = self._stress_codec == "h264" and self._stress_preset != "clean"
+            if using_h264:
+                self._request_h264_encode()
+                encoded = self._h264_encoder.snapshot()
+                if encoded["encode_status"] != "ready":
+                    scfg = self._stress_config_dict()
+                    self._publish_state_only(
+                        status="error" if encoded["encode_status"] == "error" else "encoding",
+                        error=encoded.get("encode_error"),
+                        live_stress=build_stress_payload(scfg, active=False),
+                    )
+                    return True
+                if self._h264_capture is None:
+                    self._h264_capture, _ = self._open_video(encoded["output_path"])
+                    if self._h264_capture is None:
+                        self._fail("Could not open the encoded H.264 clip. Select Fast JPEG Sim to retry.")
+                        return True
+                    self._reset_clip_stress()
+            expected_codec_gen = self._source_gen
         ok, gen, timestamp, frame, prev_lm, landmarks, raw_roi_means = self._read_and_detect_left(760)
         if not ok or frame is None:
             return False
 
         with self._analysis_lock:
             with self._lock:
-                if gen != self._source_gen:
+                if gen != self._source_gen or gen != expected_codec_gen:
                     return True
                 stress_preset = self._stress_preset
                 stress_input = self._stress_input
@@ -1825,7 +1952,15 @@ class PreviewWorker:
                 left_frame = frame
                 left_roi_means = raw_roi_means
 
-            stressed_frame, stress_psnr = apply_compression_stress(left_frame, stress_preset)
+            if using_h264:
+                ok_right, stressed_frame = self._h264_capture.read()
+                if not ok_right or stressed_frame is None:
+                    return False
+                if stressed_frame.shape != left_frame.shape:
+                    stressed_frame = cv2.resize(stressed_frame, (left_frame.shape[1], left_frame.shape[0]))
+                stress_psnr = round(float(cv2.PSNR(left_frame, stressed_frame)), 2)
+            else:
+                stressed_frame, stress_psnr = apply_compression_stress(left_frame, stress_preset)
             self._last_stress_psnr_db = stress_psnr
 
             left_rgb = self._mean_rgb(left_roi_means) if landmarks is not None else None
@@ -2021,7 +2156,7 @@ class PreviewWorker:
             cur_mode = (cur_spec or {}).get("mode")
             if expected_mode is not None and cur_mode != expected_mode:
                 return
-            for capture in (self._cap_left, self._cap_right):
+            for capture in (self._cap_left, self._cap_right, self._h264_capture):
                 if capture is not None:
                     capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
             self._started_at = time.monotonic()
@@ -2101,6 +2236,7 @@ class PreviewWorker:
         finally:
             self._close_captures()
             self._close_camera()
+            self._clear_h264_encode()
             self._cleanup_upload_dir()
             with self._mp_lock:
                 if self._landmarker is not None:

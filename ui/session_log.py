@@ -124,7 +124,9 @@ class SessionScorecard:
                     "bypassed": bypassed,
                 }
         elif mode in ("live_stress", "uploaded_stress") and stress_cfg is not None:
-            if right_bpm is not None or (right_det and right_det.get("status") == "ready"):
+            if stress_cfg.get("encode_status") not in ("encoding", "error", "cancelled") and (
+                right_bpm is not None or (right_det and right_det.get("status") == "ready")
+            ):
                 snr_drop = (
                     round(clean_snr - right_snr, 2)
                     if (clean_snr is not None and right_snr is not None)
@@ -136,6 +138,14 @@ class SessionScorecard:
                     "preset": stress_cfg["preset"],
                     "kbps": stress_cfg["kbps"],
                     "label": stress_cfg["label"],
+                    "codec": stress_cfg.get("codec", "jpeg"),
+                    "codec_label": stress_cfg.get("codec_label", "Fast JPEG Sim"),
+                    "pixel_format": stress_cfg.get("pixel_format"),
+                    "target_bitrate_kbps": stress_cfg.get("target_bitrate_kbps"),
+                    "file_bitrate_kbps": stress_cfg.get("file_bitrate_kbps"),
+                    "encoded_size_bytes": stress_cfg.get("encoded_size_bytes"),
+                    "encoded_duration_sec": stress_cfg.get("encoded_duration_sec"),
+                    "encode_status": stress_cfg.get("encode_status", "not_required"),
                     "clean_bpm": clean_bpm,
                     "stressed_bpm": right_bpm,
                     "clean_snr_db": clean_snr,
