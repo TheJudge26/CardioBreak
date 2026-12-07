@@ -105,6 +105,11 @@ data/injected_samples/*
 # Outputs, Caches & Reports
 cache/
 figures/
+# Keep the published report PNGs while ignoring generated figure outputs.
+!docs/
+!docs/figures/
+docs/figures/*
+!docs/figures/*.png
 outputs/
 results/
 logs/
