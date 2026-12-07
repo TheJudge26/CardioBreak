@@ -47,14 +47,14 @@ CardioBreak/
     ├── test_deepfake_detector.py    # Detector, portable weights & identity splits (18 tests)
     ├── test_pulse_attacker.py       # Adversarial TPDF, FFV1 & OOF attack tests (7 tests)
     ├── test_forensics_benchmark.py  # Benchmark, corneal, bitrate & demo UI tests (13 tests)
-    └── test_ui.py                   # Live Forensic Lab API, WebSocket & DSP tests (36 tests)
+    └── test_ui.py                   # Live Forensic Lab API, WebSocket, DSP & H.264 tests (41 tests)
 ```
 
 ---
 
 ## Quick Start (Local — No Datasets Required)
 
-> **Python Note:** The project's `.venv` uses `Python 3.12` for MediaPipe and the FastAPI/Uvicorn console. The `118` offline tests mock MediaPipe calls and require no datasets or camera.
+> **Python Note:** The project's `.venv` uses `Python 3.12` for MediaPipe and the FastAPI/Uvicorn console. The `123` offline tests mock MediaPipe calls and require no datasets or camera. Codec tests use the real FFmpeg executable bundled with `imageio-ffmpeg`.
 
 ### 1. Set Up Environment
 ```powershell
@@ -107,11 +107,23 @@ The local web console (`make ui`) walks through all four research stages interac
 - **Act 1 — Pulse:** Real-time `POS` / `CHROM` heart-rate (`BPM`), rolling waveform, `42–180 BPM` FFT spectrum, and forehead/cheek ROI tracking across `6s`, `10s`, and `15s` windows.
 - **Act 2 — Detect:** Select **Proxy · webcam** (default, `0.50` decision threshold) or **Trained DFD · 51 features** (`0.65` UI threshold) using the **Scoring engine** selector. Both show the active model and gate. Supports the **Simulate deepfake** toggle and prepared DFD real/fake clip inspection; trained mode recomputes scores from the current ROI window.
 - **Act 3 — Break (Attack):** Real-time synthetic pulse injection (`Variant A` sine, `Variant B` HRV drift, `Variant C` per-patch jitter; `60–140 BPM` target slider; adjustable amplitude) over a feathered skin matte (`TPDF`-dithered), with **Split**, **Delta $\times$25** heatmap, and **8$\times$** display-boost views plus live PSNR. The selected scoring engine evaluates both the original and injected sides, including prepared comparison clips in trained mode.
-- **Act 4 — Stress & Benchmarks:** Live compression presets (`4M` clean reference $\to$ `250k`) and window (`6s` / `10s` / `15s`) stress view alongside interactive `M1–M4` benchmark charts, saved PNG figure viewer, and live session scorecard (`Export JSON`). Live stress uses spatial downscaling and JPEG quantization; the saved research bitrate sweep uses FFmpeg H.264 with `yuv420p`.
+- **Act 4 — Stress & Benchmarks:** Compression presets (`4M` clean reference $\to$ `250k`) and window (`6s` / `10s` / `15s`) stress view alongside interactive `M1–M4` benchmark charts, saved PNG figure viewer, and live session scorecard (`Export JSON`). Select **Fast JPEG Sim** for camera or uploaded video, or **Real H.264 yuv420p** for an uploaded clip.
 
 Click **Upload video** or drag a local `.mp4`, `.avi`, `.mkv`, or `.mov` file (up to `500 MB`) onto the stage. The uploaded clip stays selected as you move through Acts 1–4 and is processed by the local Python server. The default server binds to `127.0.0.1`.
 
 **Browser camera** is the default: click **Start camera**, grant access, then choose a device from the camera selector and use **Mirror** as needed. Frames travel through the local `/ws/camera` WebSocket, which also works when Python runs in WSL2. If browser capture fails, choose the **OpenCV** fallback to capture a camera attached to the Python host; the host must have access to that device.
+
+### Verify H.264 Compression in Act 4
+
+1. Upload a local video, open **Act 4 → Live Stress**, and select **Codec → Real H.264 yuv420p**.
+2. Choose **2M**, **1M**, **500k**, or **250k**. FFmpeg encodes the clip in a background thread with `libx264`, `preset="ultrafast"`, TV-range `yuv420p`, and no audio. The console displays encoding status, then starts both sides at matching frame indexes. **4M** is the unchanged clean reference and skips encoding.
+3. Compare pulse, detector, and PSNR readings. Codec status shows the target rate and measured average file bitrate; the session JSON also includes `codec`, `pixel_format`, `encode_status`, `encoded_size_bytes`, and `encoded_duration_sec`. Average file bitrate includes MP4 overhead and can differ from the target, especially on short clips.
+
+H.264 encodes the uploaded video as supplied. Upload an already attacked clip to check whether an injected pulse survives compression. The **Injected** input control is disabled while H.264 is selected. **Fast JPEG Sim** keeps spatial downscaling and JPEG quantization for live injection and the existing `24 FPS` camera path.
+
+Changing codec or H.264 bitrate restarts aligned playback and clears current readings; switching codec also clears the session scorecard to keep codec measurements separate. Changing only the analysis window reuses the encoded file. Source changes, upload replacement or removal, restart, and shutdown cancel pending work and clean up temporary MP4s after releasing playback handles. An encode failure displays an error; select **Fast JPEG Sim** to continue.
+
+The existing `/api/stress-config` route accepts optional `codec: "jpeg" | "h264"` alongside `preset`, `input_mode`, and `window_sec`. H.264 requires an active uploaded Act 4 source and raw input. Run `make test-h264` for the focused codec, playback, cancellation, cleanup, and telemetry checks.
 
 ### Portable DFD Model & Scoring Modes
 
@@ -231,8 +243,9 @@ Run `make help` anytime to see every shortcut defined in [Makefile](Makefile):
 | `make detector` | Run 5-fold identity-disjoint deepfake detector | `MAX_PAIRS=80`, reuses `m2_roi_signals` |
 | `make attack` | Run adversarial pulse injection bypass test | `MAX_CLIPS=2` (`MAX_CLIPS=36` for all) |
 | `make benchmark` | Run corneal, bitrate, window sweeps & plot generation | Saves locally under `cache/` & `figures/` |
-| `make test` | Run all `118` offline tests (`ResourceWarning` = error) | No datasets needed |
+| `make test` | Run all `123` offline tests (`ResourceWarning` = error) | No datasets needed |
 | `make test-fast` | Run `13` benchmark & live demo UI tests (`~20s`) | Quick check |
+| `make test-h264` | Run `6` focused real H.264, playback, cleanup & cancellation checks | Uses bundled FFmpeg; no datasets needed |
 | `make clean` | Clean local `__pycache__`, `cache/`, local test `.mkv`s | Never touches `G:` |
 
 **Direct Python examples (without `make`):**
