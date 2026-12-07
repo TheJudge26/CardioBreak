@@ -7,8 +7,9 @@ import io
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 from scipy import signal
@@ -18,6 +19,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from rppg_core import (
+    CACHE_VERSION,
+    _index_rppg_rgb_cache,
     calculate_timestamp,
     create_face_landmarker,
     ensure_face_landmarker_model,
@@ -27,9 +30,12 @@ from rppg_core import (
     extract_chrom,
     extract_green,
     extract_pos,
+    extract_video_rgb_signals,
     filter_rppg,
+    get_video_rgb_signals,
     interpolate_missing_rgb,
     load_ubfc_ground_truth,
+    save_cached_rgb_signals,
     validate_rgb_traces,
 )
 
@@ -510,6 +516,309 @@ class TestPipelineIntegration(unittest.TestCase):
         for method_metrics in metrics.values():
             self.assertGreater(method_metrics["windows"], 0)
             self.assertTrue(np.isfinite(method_metrics["mae"]))
+
+
+class TestRgbCacheAndLandmarkerLifecycle(unittest.TestCase):
+    """Portable M1 caches and bounded native tracker lifetimes for long UBFC clips."""
+
+    @staticmethod
+    def _cache_payload(video_size):
+        rgb = make_rgb_trace(duration=40.0, bpm=72.0)
+        motion = np.linspace(0.0, 0.01, len(rgb) - 1)
+        return {
+            "cache_version": CACHE_VERSION,
+            "video_size": video_size,
+            # Deliberately foreign fingerprints: these caches can come from Colab.
+            "video_mtime": 123,
+            "model_size": 456,
+            "model_mtime": 789,
+            "raw_rgb_signals": rgb.copy(),
+            "smoothed_rgb_signals": rgb.copy(),
+            "raw_motion": motion,
+            "smoothed_motion": motion * 0.7,
+            "fps": FS,
+        }
+
+    @staticmethod
+    def _capture(frame_count):
+        capture = MagicMock()
+        capture.isOpened.return_value = True
+        capture.get.return_value = FS
+        frame = np.full((2, 2, 3), 120, dtype=np.uint8)
+        capture.read.side_effect = [(True, frame)] * frame_count + [(False, None)]
+        return capture
+
+    @staticmethod
+    def _mediapipe():
+        return SimpleNamespace(
+            Image=lambda image_format, data: data,
+            ImageFormat=SimpleNamespace(SRGB=1),
+        )
+
+    def test_shared_index_skips_corruption_partial_writes_and_ambiguous_sizes(self):
+        import forensics_benchmark
+
+        self.assertIs(forensics_benchmark._index_rppg_rgb_cache, _index_rppg_rgb_cache)
+        self.assertEqual(CACHE_VERSION, 3)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            minimal = {"smoothed_rgb_signals": np.ones((5, 3)), "fps": FS}
+            np.savez(root / "legacy.npz", video_size=10, **minimal)
+            np.savez(root / "v3.npz", cache_version=3, video_size=20, **minimal)
+            np.savez(root / "duplicate_a.npz", video_size=30, **minimal)
+            np.savez(root / "duplicate_b.npz", video_size=30, **minimal)
+            np.savez(root / "duplicate_c.npz", video_size=30, **minimal)
+            np.savez(root / "unfinished.tmp.npz", video_size=40, **minimal)
+            np.savez(root / "wrong_version.npz", cache_version=2, video_size=50, **minimal)
+            np.savez(root / "missing_fields.npz", video_size=60, fps=FS)
+            (root / "broken.npz").write_bytes(b"truncated archive")
+
+            self.assertEqual(_index_rppg_rgb_cache(root), {10: root / "legacy.npz", 20: root / "v3.npz"})
+            self.assertEqual(_index_rppg_rgb_cache(None), {})
+            self.assertEqual(_index_rppg_rgb_cache(root / "missing"), {})
+
+    def test_portable_v3_cache_evaluates_hr_without_video_decode_or_model(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            video = root / "vid.avi"
+            video.write_bytes(b"mounted UBFC source video placeholder")
+            model = root / "not-installed.task"
+            cache_dir = root / "Drive RGB caches"
+            cache_dir.mkdir()
+            payload = self._cache_payload(video.stat().st_size)
+            payload["smoothed_rgb_signals"][200:202] = np.nan
+            cache_path = cache_dir / "colab-path-hash.npz"
+            np.savez(cache_path, **payload)
+            original_bytes = cache_path.read_bytes()
+            original_mtime = cache_path.stat().st_mtime_ns
+            t = np.arange(0.0, 40.0, 0.1)
+            gt = root / "gtdump.xmp"
+            np.savetxt(gt, np.column_stack((t * 1000, t * 0 + 72, t * 0 + 98, np.sin(2 * np.pi * 1.2 * t))), delimiter=",")
+
+            with (
+                patch("rppg_core.get_cache_path", return_value=root / "no-local-cache.npz"),
+                patch("rppg_core.cv2.VideoCapture", side_effect=AssertionError("Cached evaluation must not open the AVI")),
+                patch("rppg_core.create_face_landmarker", side_effect=AssertionError("Cached evaluation needs no model")),
+                patch("rppg_core.extract_video_rgb_signals", side_effect=AssertionError("Unexpected extraction")),
+                patch("rppg_core.save_cached_rgb_signals") as save,
+            ):
+                loaded = get_video_rgb_signals(video, model, rgb_cache_dir=cache_dir)
+                metrics = evaluate_ubfc_clip(video, model, gt, rgb_cache_dir=cache_dir)
+
+            for values, key in zip(loaded[:4], ("raw_rgb_signals", "smoothed_rgb_signals", "raw_motion", "smoothed_motion")):
+                np.testing.assert_allclose(values, payload[key], equal_nan=True)
+            self.assertEqual(loaded[4], FS)
+            self.assertEqual(set(metrics), {"Green", "CHROM", "POS"})
+            for result in metrics.values():
+                self.assertGreater(result["windows"], 0)
+                self.assertLess(result["mae"], 1.0)
+            save.assert_not_called()
+            self.assertFalse(model.exists())
+            self.assertEqual(cache_path.read_bytes(), original_bytes)
+            self.assertEqual(cache_path.stat().st_mtime_ns, original_mtime)
+
+    def test_valid_local_fingerprint_cache_takes_precedence(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            video = root / "vid.avi"
+            model = root / "model.task"
+            video.write_bytes(b"local source")
+            model.write_bytes(b"local model")
+            payload = self._cache_payload(video.stat().st_size)
+            expected = tuple(payload[key] for key in ("raw_rgb_signals", "smoothed_rgb_signals", "raw_motion", "smoothed_motion", "fps"))
+            with patch("rppg_core.get_cache_path", return_value=root / "local.npz"):
+                save_cached_rgb_signals(video, model, *expected)
+                with (
+                    patch("rppg_core._index_rppg_rgb_cache", side_effect=AssertionError("Local cache should win")),
+                    patch("rppg_core.extract_video_rgb_signals", side_effect=AssertionError("Unexpected extraction")),
+                ):
+                    loaded = get_video_rgb_signals(video, model, rgb_cache_dir=root / "Drive")
+            for actual, values in zip(loaded, expected):
+                np.testing.assert_allclose(actual, values)
+
+    def test_unusable_portable_caches_fall_back_to_extraction_and_local_v3_save(self):
+        cases = (
+            "none", "missing_dir", "size_mismatch", "old_version", "missing_version", "missing_raw",
+            "shape", "infinity", "motion", "fps", "corrupt",
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for case in cases:
+                with self.subTest(case=case):
+                    root = Path(tmpdir) / case
+                    root.mkdir()
+                    video = root / "vid.avi"
+                    model = root / "model.task"
+                    video.write_bytes(b"uncached source video")
+                    model.write_bytes(b"model")
+                    payload = self._cache_payload(video.stat().st_size)
+                    extracted = tuple(payload[key] for key in ("raw_rgb_signals", "smoothed_rgb_signals", "raw_motion", "smoothed_motion", "fps"))
+                    cache_dir = root / "Drive"
+                    cache_path = cache_dir / "source.npz"
+                    if case not in ("none", "missing_dir"):
+                        cache_dir.mkdir()
+                        if case == "size_mismatch":
+                            payload["video_size"] += 1
+                        elif case == "old_version":
+                            payload["cache_version"] = 2
+                        elif case == "missing_version":
+                            del payload["cache_version"]
+                        elif case == "missing_raw":
+                            del payload["raw_rgb_signals"]
+                        elif case == "shape":
+                            payload["smoothed_rgb_signals"] = np.ones((5, 2))
+                        elif case == "infinity":
+                            payload["smoothed_rgb_signals"] = np.full((1200, 3), np.inf)
+                        elif case == "motion":
+                            payload["raw_motion"] = np.array([np.nan])
+                        elif case == "fps":
+                            payload["fps"] = 0.0
+                        np.savez(cache_path, **payload)
+                        if case == "corrupt":
+                            cache_path.write_bytes(b"broken cache")
+                    before = cache_path.read_bytes() if cache_path.is_file() else None
+                    local_path = root / "local" / "source.npz"
+
+                    with (
+                        patch("rppg_core.get_cache_path", return_value=local_path),
+                        patch("rppg_core.extract_video_rgb_signals", return_value=extracted) as extract,
+                    ):
+                        loaded = get_video_rgb_signals(video, model, rgb_cache_dir=None if case == "none" else cache_dir)
+                        again = get_video_rgb_signals(video, model, rgb_cache_dir=cache_dir)
+                        extract.assert_called_once_with(video, model)
+                    for result in (loaded, again):
+                        for actual, values in zip(result, extracted):
+                            np.testing.assert_allclose(actual, values)
+                    with np.load(local_path, allow_pickle=False) as saved:
+                        self.assertEqual(int(saved["cache_version"]), 3)
+                        self.assertEqual(set(saved.files), {
+                            "cache_version", "video_size", "video_mtime", "model_size", "model_mtime",
+                            "raw_rgb_signals", "smoothed_rgb_signals", "raw_motion", "smoothed_motion", "fps",
+                        })
+                    self.assertEqual(cache_path.read_bytes() if cache_path.is_file() else None, before)
+
+    def test_periodic_landmarker_refresh_preserves_ema_motion_and_timestamps(self):
+        capture = self._capture(1005)
+        instances = []
+        timestamps = []
+        case = self
+
+        class Landmarker:
+            def __init__(self):
+                self.calls = 0
+                self.closed = False
+
+            def detect_for_video(self, image, timestamp):
+                case.assertFalse(self.closed)
+                idx = len(timestamps)
+                timestamps.append(timestamp)
+                self.calls += 1
+                return SimpleNamespace(face_landmarks=[[SimpleNamespace(x=0.2 + idx * 0.0001, y=0.3)]])
+
+            def close(self):
+                case.assertFalse(self.closed, "Landmarker closed twice")
+                self.closed = True
+
+        def create(*args, **kwargs):
+            if instances:
+                self.assertTrue(instances[-1].closed, "Old native tracker must close before replacement")
+            instance = Landmarker()
+            instances.append(instance)
+            return instance
+
+        def rois(rgb, coords, *args):
+            value = np.array([coords[0, 0], coords[0, 1], 100.0])
+            return {"left_cheek": value, "right_cheek": value}
+
+        with (
+            patch.dict(sys.modules, {"mediapipe": self._mediapipe()}),
+            patch("rppg_core.cv2.VideoCapture", return_value=capture),
+            patch("rppg_core.create_face_landmarker", side_effect=create),
+            patch("rppg_core._extract_roi_rgb_means", side_effect=rois),
+        ):
+            raw, smoothed, raw_motion, smooth_motion, fps = extract_video_rgb_signals("vid.avi", "model.task")
+
+        expected_raw = 0.2 + np.arange(1005) * 0.0001
+        expected_ema = expected_raw.copy()
+        for i in range(1, len(expected_ema)):
+            expected_ema[i] = 0.7 * expected_raw[i] + 0.3 * expected_ema[i - 1]
+        np.testing.assert_allclose(raw[:, 0], expected_raw)
+        np.testing.assert_allclose(smoothed[:, 0], expected_ema)
+        np.testing.assert_allclose(raw_motion, np.diff(expected_raw))
+        np.testing.assert_allclose(smooth_motion, np.diff(expected_ema))
+        self.assertEqual([instance.calls for instance in instances], [500, 500, 5])
+        self.assertTrue(all(instance.closed for instance in instances))
+        self.assertEqual(timestamps, [calculate_timestamp(i, FS) for i in range(1005)])
+        self.assertEqual(fps, FS)
+        capture.release.assert_called_once()
+
+    def test_landmarker_refresh_can_be_disabled_and_does_not_reopen_at_eof(self):
+        for frame_count, interval, expected_instances in ((500, 500, 1), (1001, None, 1), (5, 2, 3)):
+            with self.subTest(frames=frame_count, interval=interval):
+                capture = self._capture(frame_count)
+                instances = []
+
+                def create(*args, **kwargs):
+                    instance = MagicMock()
+                    instance.detect_for_video.return_value = SimpleNamespace(face_landmarks=[])
+                    instances.append(instance)
+                    return instance
+
+                with (
+                    patch.dict(sys.modules, {"mediapipe": self._mediapipe()}),
+                    patch("rppg_core.cv2.VideoCapture", return_value=capture),
+                    patch("rppg_core.create_face_landmarker", side_effect=create),
+                ):
+                    raw, smoothed, *rest = extract_video_rgb_signals(
+                        "vid.avi", "model.task", landmarker_reset_interval=interval
+                    )
+                self.assertEqual(len(instances), expected_instances)
+                self.assertEqual(raw.shape, (frame_count, 3))
+                self.assertTrue(np.all(np.isnan(smoothed)))
+                for instance in instances:
+                    instance.close.assert_called_once()
+                capture.release.assert_called_once()
+
+    def test_video_and_landmarkers_close_on_initialization_refresh_and_detection_errors(self):
+        for failure in ("initialization", "refresh", "detection", "refreshed_detection", "refresh_close", "final_close", "empty"):
+            with self.subTest(failure=failure):
+                capture = self._capture(0 if failure == "empty" else 501)
+                first, second = MagicMock(), MagicMock()
+                for instance in (first, second):
+                    instance.detect_for_video.return_value = SimpleNamespace(face_landmarks=[])
+                error = RuntimeError("native tracker failed")
+                creation = [first, second]
+                if failure == "initialization":
+                    creation = [error]
+                elif failure == "refresh":
+                    creation = [first, error]
+                elif failure == "detection":
+                    first.detect_for_video.side_effect = error
+                elif failure == "refreshed_detection":
+                    second.detect_for_video.side_effect = error
+                elif failure == "refresh_close":
+                    first.close.side_effect = error
+                elif failure == "final_close":
+                    second.close.side_effect = error
+
+                with (
+                    patch.dict(sys.modules, {"mediapipe": self._mediapipe()}),
+                    patch("rppg_core.cv2.VideoCapture", return_value=capture),
+                    patch("rppg_core.create_face_landmarker", side_effect=creation),
+                    self.assertRaises(RuntimeError),
+                ):
+                    extract_video_rgb_signals("vid.avi", "model.task")
+                capture.release.assert_called_once()
+                if failure != "initialization":
+                    first.close.assert_called_once()
+                if failure in ("refreshed_detection", "final_close"):
+                    second.close.assert_called_once()
+
+    def test_invalid_reset_intervals_are_rejected_before_opening_video(self):
+        for interval in (0, -1, True, np.bool_(True), 2.5, np.nan, "500"):
+            with self.subTest(interval=interval), patch("rppg_core.cv2.VideoCapture") as capture:
+                with self.assertRaisesRegex(ValueError, "landmarker_reset_interval"):
+                    extract_video_rgb_signals("vid.avi", "model.task", landmarker_reset_interval=interval)
+                capture.assert_not_called()
 
 
 class TestGroundTruthLoader(unittest.TestCase):

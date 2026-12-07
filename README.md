@@ -43,7 +43,7 @@ CardioBreak/
 │   └── injected_samples/
 └── tests/
     ├── __init__.py
-    ├── test_rppg_core.py            # Core rPPG validation & signal tests (44 tests)
+    ├── test_rppg_core.py            # Core rPPG signals, portable caches & tracker lifecycle (52 tests)
     ├── test_deepfake_detector.py    # Detector, portable weights & identity splits (18 tests)
     ├── test_pulse_attacker.py       # Adversarial TPDF, FFV1 & OOF attack tests (7 tests)
     ├── test_forensics_benchmark.py  # Benchmark, corneal, bitrate & demo UI tests (13 tests)
@@ -54,7 +54,7 @@ CardioBreak/
 
 ## Quick Start (Local — No Datasets Required)
 
-> **Python Note:** The project's `.venv` uses `Python 3.12` for MediaPipe and the FastAPI/Uvicorn console. The `123` offline tests mock MediaPipe calls and require no datasets or camera. Codec tests use the real FFmpeg executable bundled with `imageio-ffmpeg`.
+> **Python Note:** The project's `.venv` uses `Python 3.12` for MediaPipe and the FastAPI/Uvicorn console. The `131` offline tests mock MediaPipe calls and require no datasets or camera. Codec tests use the real FFmpeg executable bundled with `imageio-ffmpeg`.
 
 ### 1. Set Up Environment
 ```powershell
@@ -185,8 +185,35 @@ Instead of downloading gigabytes of video files permanently to your hard drive, 
 
 ### Why Cached Commands Run Fast Over Streaming
 - The Drive folder already stores pre-extracted `.npz` skin RGB traces (`cache/rgb_signals`, `cache/m2_roi_signals`, `cache/m3_roi_signals_a08`) and JSON outputs (`cache/m2_results.json`, `cache/m3_results.json`, `cache/m4_results.json`).
-- Commands like **`make ubfc`**, **`make detector`**, **`make attack`**, **`make results`**, and **`make figures`** reuse those lightweight caches without downloading gigabytes of raw video.
-- **Tip:** Heavy multi-clip raw video re-extraction (such as uncached full `.avi` sweeps in `make rppg-clip`) streams large raw files frame-by-frame through MediaPipe and is faster inside Google Colab (`Option B`), whereas `make ubfc`, `make demo`, `make compare`, `make detector`, and `make results` work smoothly on Windows.
+- Commands like **`make ubfc`**, **`make rppg-clip`**, **`make detector`**, **`make attack`**, **`make results`**, and **`make figures`** reuse those lightweight caches without downloading gigabytes of raw video.
+- **Tip:** Uncached raw video extraction still streams large files frame-by-frame through MediaPipe and is faster inside Google Colab (`Option B`). `make rppg-clip` checks the existing RGB caches before opening the AVI.
+
+### Single-Clip UBFC Evaluation
+
+```powershell
+make rppg-clip CLIP=6-gt
+# Different Drive mount:
+make rppg-clip CLIP=6-gt DRIVE_DATA="H:/My Drive/CardioBreak_Data"
+```
+
+The command checks the local cache's video/model size and timestamp fingerprints first, then searches `$(DRIVE_DATA)/cache/rgb_signals` by video byte size. This reuses complete v3 RGB/motion caches created on Colab despite different paths and timestamps. A portable cache hit reads the source file's metadata and ground truth without decoding the AVI or loading/downloading the Face Landmarker model. Portable entries are read without rewriting them. Corrupt entries, incompatible versions, and ambiguous duplicate video sizes are skipped.
+
+On a cache miss, `extract_video_rgb_signals` scans the AVI and closes/recreates its MediaPipe landmarker every `500` frames to bound the native tracker's lifetime. The EMA coordinates, motion history, and timestamps continue across resets. Cleanup closes the active tracker after initialization, refresh, or detection errors and releases the video capture even if tracker shutdown raises an error. Fresh results use the existing local `cache/rgb_signals/` v3 schema.
+
+Both `get_video_rgb_signals` and `evaluate_ubfc_clip` accept optional `rgb_cache_dir: str | Path | None = None`:
+
+```python
+from rppg_core import evaluate_ubfc_clip
+
+metrics = evaluate_ubfc_clip(
+    "G:/My Drive/CardioBreak_Data/ubfc_rppg/6-gt/vid.avi",
+    "models/face_landmarker.task",
+    "G:/My Drive/CardioBreak_Data/ubfc_rppg/6-gt/gtdump.xmp",
+    rgb_cache_dir="G:/My Drive/CardioBreak_Data/cache/rgb_signals",
+)
+```
+
+Direct calls to `extract_video_rgb_signals` can set keyword-only `landmarker_reset_interval` to another positive frame count, or `None` to disable resets for fresh-extraction comparisons. Cache versions stay `3` (RGB), `2` (detector ROI), and `1` (landmarks). UBFC remains a heart-rate evaluation dataset.
 
 ---
 
@@ -239,11 +266,11 @@ Run `make help` anytime to see every shortcut defined in [Makefile](Makefile):
 | `make results` | Print saved Step 1–4 summary metrics in terminal | Reads `$(DRIVE_DATA)/cache/*.json` |
 | `make figures` | Open saved PNG charts folder | Opens `$(DRIVE_DATA)/figures` |
 | `make ubfc` | Run 8-subject UBFC evaluation with 95% CIs | Reuses `rgb_signals` cache |
-| `make rppg-clip` | Evaluate one raw UBFC `.avi` recording | `CLIP=6-gt` |
+| `make rppg-clip` | Evaluate one UBFC recording using RGB caches first; refresh tracker on extraction | `CLIP=6-gt`, Drive `cache/rgb_signals` |
 | `make detector` | Run 5-fold identity-disjoint deepfake detector | `MAX_PAIRS=80`, reuses `m2_roi_signals` |
 | `make attack` | Run adversarial pulse injection bypass test | `MAX_CLIPS=2` (`MAX_CLIPS=36` for all) |
 | `make benchmark` | Run corneal, bitrate, window sweeps & plot generation | Saves locally under `cache/` & `figures/` |
-| `make test` | Run all `123` offline tests (`ResourceWarning` = error) | No datasets needed |
+| `make test` | Run all `131` offline tests (`ResourceWarning` = error) | No datasets needed |
 | `make test-fast` | Run `13` benchmark & live demo UI tests (`~20s`) | Quick check |
 | `make test-h264` | Run `6` focused real H.264, playback, cleanup & cancellation checks | Uses bundled FFmpeg; no datasets needed |
 | `make clean` | Clean local `__pycache__`, `cache/`, local test `.mkv`s | Never touches `G:` |
