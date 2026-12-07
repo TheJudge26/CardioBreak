@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 import hashlib
+from inspect import signature
 import json
 import math
 from pathlib import Path
@@ -24,6 +25,7 @@ import cv2
 import numpy as np
 from scipy import signal
 from scipy.special import expit
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score,
@@ -1048,8 +1050,18 @@ def extract_video_window_features(
 # ============================================================
 
 
-def _build_classifier_pipeline(model_type: str, seed: int) -> Pipeline:
-    """Create a StandardScaler + regularized classifier pipeline."""
+def _build_classifier_pipeline(
+    model_type: str,
+    seed: int,
+    *,
+    y_train: np.ndarray | None = None,
+) -> Pipeline:
+    """Create a scaled classifier with sigmoid-calibrated SVM probabilities.
+
+    Calibration uses three folds, or two when the training minority count is two.
+    A single minority sample cannot support held-out calibration, so use the
+    existing regularized logistic model for that training fold instead.
+    """
     kind = model_type.lower().strip()
     if kind in ("logreg", "logistic_regression"):
         clf = LogisticRegression(
@@ -1058,22 +1070,28 @@ def _build_classifier_pipeline(model_type: str, seed: int) -> Pipeline:
             class_weight="balanced",
             random_state=seed,
         )
-    elif kind in ("svm", "svm_rbf", "rbf_svm"):
-        clf = SVC(
+    elif kind in ("svm", "svm_rbf", "rbf_svm", "svm_linear", "linear_svm"):
+        cv = 3
+        if y_train is not None:
+            _, counts = np.unique(y_train, return_counts=True)
+            if len(counts) != 2:
+                raise ValueError("SVM calibration requires two training classes")
+            cv = min(cv, int(counts.min()))
+        if cv < 2:
+            return _build_classifier_pipeline("logreg", seed)
+
+        svc = SVC(
             C=1.0,
-            kernel="rbf",
-            probability=True,
+            kernel="linear" if kind in ("svm_linear", "linear_svm") else "rbf",
             class_weight="balanced",
             random_state=seed,
         )
-    elif kind in ("svm_linear", "linear_svm"):
-        clf = SVC(
-            C=1.0,
-            kernel="linear",
-            probability=True,
-            class_weight="balanced",
-            random_state=seed,
-        )
+        calibration_parameters = signature(CalibratedClassifierCV).parameters
+        estimator_argument = "estimator" if "estimator" in calibration_parameters else "base_estimator"
+        calibration_options = {estimator_argument: svc, "cv": cv, "method": "sigmoid"}
+        if "ensemble" in calibration_parameters:
+            calibration_options["ensemble"] = False
+        clf = CalibratedClassifierCV(**calibration_options)
     else:
         raise ValueError(f"Unsupported model_type: {model_type}")
 
@@ -1341,6 +1359,7 @@ def train_and_evaluate_detector(
     oof_probs = np.full(len(y_arr), np.nan, dtype=np.float64)
     oof_votes = np.full(len(y_arr), -1, dtype=np.int64)
     fold_aucs = []
+    fold_classifiers = []
 
     for fold_num, (train_idx, test_idx) in enumerate(folds):
         y_train = y_arr[train_idx]
@@ -1349,8 +1368,22 @@ def train_and_evaluate_detector(
                 f"Training fold {fold_num} contains only one class; cannot fit binary classifier."
             )
 
-        pipeline = _build_classifier_pipeline(model_type, seed=seed + fold_num)
+        pipeline = _build_classifier_pipeline(model_type, seed=seed + fold_num, y_train=y_train)
         pipeline.fit(X_arr[train_idx], y_train)
+
+        classifier = pipeline.named_steps["clf"]
+        uses_calibration = isinstance(classifier, CalibratedClassifierCV)
+        fold_classifiers.append({
+            "fold": fold_num,
+            "classifier": "calibrated_svc" if uses_calibration else "logreg",
+            "calibration_method": "sigmoid" if uses_calibration else None,
+            "calibration_cv": classifier.cv if uses_calibration else None,
+            "fallback_reason": (
+                "Only one minority-class training sample; held-out SVM calibration is unavailable."
+                if not uses_calibration and model_type.lower().strip() not in ("logreg", "logistic_regression")
+                else None
+            ),
+        })
 
         test_probs = pipeline.predict_proba(X_arr[test_idx])[:, 1]
         test_votes = (test_probs >= 0.5).astype(np.int64)
@@ -1396,6 +1429,7 @@ def train_and_evaluate_detector(
         "window_roc_auc": window_roc_auc,
         "video_roc_auc": video_roc_auc,
         "fold_video_roc_aucs": fold_aucs,
+        "fold_classifiers": fold_classifiers,
         "fold_video_roc_auc_mean": float(np.mean(fold_aucs)) if fold_aucs else np.nan,
         "fold_video_roc_auc_std": float(np.std(fold_aucs)) if fold_aucs else np.nan,
         "video_accuracy": float(accuracy_score(vy_true, vy_pred)),

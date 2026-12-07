@@ -11,9 +11,13 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import warnings
 
 import cv2
 import numpy as np
+from sklearn.base import clone
+from sklearn.calibration import CalibratedClassifierCV
+from sklearn.linear_model import LogisticRegression
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -25,6 +29,7 @@ from deepfake_detector import (
     DETECTOR_FEATURE_NAMES,
     PIVOT_FEATURE_NAMES,
     SYNC_FEATURE_NAMES,
+    _build_classifier_pipeline,
     build_matched_dfd_pairs,
     compute_coherence_features,
     compute_cross_roi_sync_features,
@@ -376,6 +381,132 @@ class TestDetectorTrainingAndVoting(unittest.TestCase):
         X_nan[0, 0] = np.nan
         with self.assertRaises(ValueError):
             train_and_evaluate_detector(X_nan, y, [("A", "A"), ("B", "B"), ("C", "C"), ("D", "D")], n_splits=2)
+
+
+class TestSvmProbabilityCalibration(unittest.TestCase):
+
+    @staticmethod
+    def _features(negative_count=24, positive_count=24):
+        rng = np.random.default_rng(64)
+        y = np.concatenate([np.zeros(negative_count, dtype=np.int64), np.ones(positive_count, dtype=np.int64)])
+        X = rng.normal(scale=0.4, size=(len(y), 4)) + (y * 2 - 1)[:, None]
+        return X, y
+
+    def test_rbf_and_linear_aliases_fit_valid_probabilities_without_futurewarnings(self):
+        X, y = self._features()
+        for kind in ("svm", "svm_rbf", "rbf_svm", "svm_linear", "linear_svm"):
+            with self.subTest(model_type=kind), warnings.catch_warnings():
+                warnings.simplefilter("error", FutureWarning)
+                pipeline = _build_classifier_pipeline(kind, seed=21).fit(X, y)
+                probabilities = pipeline.predict_proba(X)
+                classifier = pipeline.named_steps["clf"]
+                self.assertIsInstance(classifier, CalibratedClassifierCV)
+                self.assertEqual(classifier.cv, 3)
+                self.assertEqual(classifier.method, "sigmoid")
+                self.assertIs(classifier.ensemble, False)
+                self.assertEqual(len(classifier.calibrated_classifiers_), 1)
+                kernel = "linear" if "linear" in kind else "rbf"
+                self.assertEqual(classifier.estimator.kernel, kernel)
+                np.testing.assert_array_equal(pipeline.classes_, [0, 1])
+                self.assertEqual(probabilities.shape, (len(y), 2))
+                self.assertTrue(np.all(np.isfinite(probabilities)))
+                self.assertTrue(np.all((probabilities >= 0) & (probabilities <= 1)))
+                np.testing.assert_allclose(probabilities.sum(axis=1), 1, atol=1e-12)
+                self.assertGreater(float(np.mean(probabilities[y == 1, 1])), 0.8)
+                self.assertLess(float(np.mean(probabilities[y == 0, 1])), 0.2)
+
+    def test_two_minority_samples_use_two_fold_calibration(self):
+        for negative_count, positive_count in ((2, 8), (8, 2), (2, 2)):
+            X, y = self._features(negative_count, positive_count)
+            with self.subTest(counts=(negative_count, positive_count)), warnings.catch_warnings():
+                warnings.simplefilter("error", FutureWarning)
+                pipeline = _build_classifier_pipeline("svm_rbf", seed=21, y_train=y).fit(X, y)
+                self.assertEqual(pipeline.named_steps["clf"].cv, 2)
+                probabilities = pipeline.predict_proba(X)
+                self.assertTrue(np.all(np.isfinite(probabilities)))
+                np.testing.assert_allclose(probabilities.sum(axis=1), 1, atol=1e-12)
+
+    def test_single_minority_sample_uses_regularized_logreg_without_in_sample_calibration(self):
+        for counts in ((1, 8), (8, 1), (1, 1)):
+            X, y = self._features(*counts)
+            with self.subTest(counts=counts), warnings.catch_warnings():
+                warnings.simplefilter("error", FutureWarning)
+                pipeline = _build_classifier_pipeline("svm_linear", seed=21, y_train=y).fit(X, y)
+                baseline = _build_classifier_pipeline("logreg", seed=21).fit(X, y)
+                self.assertIsInstance(pipeline.named_steps["clf"], LogisticRegression)
+                np.testing.assert_allclose(pipeline.predict_proba(X), baseline.predict_proba(X), rtol=0, atol=1e-12)
+        with self.assertRaisesRegex(ValueError, "two training classes"):
+            _build_classifier_pipeline("svm_rbf", seed=21, y_train=np.zeros(4, dtype=np.int64))
+
+    def test_identity_disjoint_folds_use_only_training_counts_and_report_actual_classifiers(self):
+        for components, expected_cv in ((2, None), (3, 2), (5, 3)):
+            with self.subTest(components=components), warnings.catch_warnings():
+                warnings.simplefilter("error", FutureWarning)
+                X, y = self._features(components, components)
+                pairs = [(f"T{i}", f"T{i}") for i in range(components)]
+                pairs += [(f"S{i}", f"T{i}") for i in range(components)]
+                expected_splits = split_by_connected_identities(pairs, n_splits=components, seed=21)
+                with patch("deepfake_detector._build_classifier_pipeline", wraps=_build_classifier_pipeline) as build:
+                    result = train_and_evaluate_detector(
+                        X, y, pairs, n_splits=components, seed=21, model_type="svm_rbf"
+                    )
+                # Singleton fallbacks also call the logistic factory; inspect SVM calls only.
+                svm_calls = [call for call in build.call_args_list if call.args[0] == "svm_rbf"]
+                self.assertEqual(len(svm_calls), components)
+                for call, (train_idx, test_idx) in zip(svm_calls, expected_splits):
+                    np.testing.assert_array_equal(call.kwargs["y_train"], y[train_idx])
+                    train_ids = {identity for idx in train_idx for identity in pairs[idx]}
+                    test_ids = {identity for idx in test_idx for identity in pairs[idx]}
+                    self.assertFalse(train_ids & test_ids)
+                self.assertEqual(result["model_type"], "svm_rbf")
+                self.assertEqual(result["num_windows"], len(y))
+                self.assertEqual(len(result["fold_classifiers"]), components)
+                for fold in result["fold_classifiers"]:
+                    self.assertEqual(fold["calibration_cv"], expected_cv)
+                    if expected_cv is None:
+                        self.assertEqual(fold["classifier"], "logreg")
+                        self.assertIn("one minority-class training sample", fold["fallback_reason"])
+                    else:
+                        self.assertEqual(fold["classifier"], "calibrated_svc")
+                        self.assertEqual(fold["calibration_method"], "sigmoid")
+                        self.assertIsNone(fold["fallback_reason"])
+                self.assertTrue(all(np.isfinite(row["mean_prob"]) for row in result["video_predictions"]))
+                json.dumps(result, allow_nan=False)
+
+    def test_seeded_calibration_is_reproducible_and_pipeline_is_cloneable(self):
+        X, y = self._features()
+        pipeline = _build_classifier_pipeline("svm_rbf", seed=21, y_train=y)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            first = pipeline.fit(X, y).predict_proba(X)
+            second = clone(pipeline).fit(X, y).predict_proba(X)
+        np.testing.assert_allclose(first, second, rtol=0, atol=1e-12)
+
+    def test_older_calibrator_without_ensemble_parameter_fits(self):
+        class LegacyCalibrator(CalibratedClassifierCV):
+            def __init__(self, base_estimator=None, *, method="sigmoid", cv=None):
+                self.base_estimator = base_estimator
+                super().__init__(estimator=base_estimator, method=method, cv=cv, ensemble=True)
+
+        class TransitionalCalibrator(CalibratedClassifierCV):
+            def __init__(self, base_estimator="deprecated", *, estimator=None, method="sigmoid", cv=None, ensemble=True):
+                self.base_estimator = base_estimator
+                if base_estimator != "deprecated":
+                    warnings.warn("base_estimator is deprecated; use estimator", FutureWarning)
+                super().__init__(estimator=estimator, method=method, cv=cv, ensemble=ensemble)
+
+        X, y = self._features()
+        for calibrator, expected_models in ((LegacyCalibrator, 3), (TransitionalCalibrator, 1)):
+            with self.subTest(calibrator=calibrator.__name__), warnings.catch_warnings(), patch(
+                "deepfake_detector.CalibratedClassifierCV", calibrator
+            ):
+                warnings.simplefilter("error", FutureWarning)
+                pipeline = _build_classifier_pipeline("svm_rbf", seed=21, y_train=y).fit(X, y)
+                probabilities = pipeline.predict_proba(X)
+            self.assertIsInstance(pipeline.named_steps["clf"], calibrator)
+            self.assertEqual(len(pipeline.named_steps["clf"].calibrated_classifiers_), expected_models)
+            self.assertTrue(np.all(np.isfinite(probabilities)))
+            np.testing.assert_allclose(probabilities.sum(axis=1), 1, atol=1e-12)
 
 
 class TestPortableDetectorWeights(unittest.TestCase):
