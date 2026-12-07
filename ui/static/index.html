@@ -454,6 +454,14 @@
               <button class="segment is-active" data-stress-input="raw" type="button" title="Stress-test your raw live heartbeat">Raw</button>
               <button class="segment" data-stress-input="injected" type="button" title="Stress-test a synthetic injected pulse (+105 BPM)">Injected</button>
             </div>
+            <label class="select-wrap" id="stress-codec-wrap" hidden>
+              <span>Codec</span>
+              <select id="stress-codec" aria-label="Compression codec">
+                <option value="jpeg">Fast JPEG Sim</option>
+                <option value="h264" id="stress-h264-option">Real H.264 yuv420p</option>
+              </select>
+            </label>
+            <span class="control-note" id="stress-codec-status" role="status" hidden>Fast JPEG Sim</span>
             <div class="segmented" id="stress-preset-group" role="group" aria-label="Compression bitrate preset" hidden>
               <button class="segment" data-stress-preset="clean" type="button" title="Uncompressed 4M reference">4M</button>
               <button class="segment" data-stress-preset="2000k" type="button" title="2M HD stream compression">2M</button>

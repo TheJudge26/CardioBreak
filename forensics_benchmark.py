@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 import cv2
 import imageio_ffmpeg
@@ -572,12 +573,16 @@ def reencode_h264_bitrate(
     max_seconds: float | None = None,
     target_height: int | None = 720,
     preset: str = "veryfast",
+    *,
+    cancel_event: threading.Event | None = None,
 ) -> dict:
-    """Re-encode a clip with libx264 yuv420p constrained to target bitrate_kbps."""
+    """Re-encode with libx264 yuv420p; optionally cancel a background UI encode."""
     if bitrate_kbps <= 0:
         raise ValueError(f"bitrate_kbps must be positive (got {bitrate_kbps})")
     in_p = Path(input_path)
     out_p = Path(output_path)
+    if cancel_event is not None and cancel_event.is_set():
+        raise InterruptedError("H.264 encoding cancelled")
     out_p.parent.mkdir(parents=True, exist_ok=True)
 
     cap = cv2.VideoCapture(str(in_p))
@@ -594,8 +599,9 @@ def reencode_h264_bitrate(
         if target_height is not None and raw_h > target_height
         else "scale=trunc(iw/2)*2:trunc(ih/2)*2"
     )
+    vf += ":out_range=tv"
     ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
-    cmd = [ffmpeg_exe, "-y", "-i", str(in_p)]
+    cmd = [ffmpeg_exe, "-nostdin", "-y", "-i", str(in_p)]
     if max_seconds is not None and max_seconds > 0:
         cmd.extend(["-t", f"{float(max_seconds):.3f}"])
     cmd.extend([
@@ -606,13 +612,33 @@ def reencode_h264_bitrate(
         "-maxrate", f"{int(bitrate_kbps)}k",
         "-bufsize", f"{int(bitrate_kbps * 2)}k",
         "-pix_fmt", "yuv420p",
+        "-color_range", "tv",
         "-an",
         str(out_p),
     ])
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if proc.returncode != 0 or not out_p.is_file():
+    stderr = ""
+    try:
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    proc.kill()
+                    proc.communicate()
+                    raise InterruptedError("H.264 encoding cancelled")
+                try:
+                    _, stderr = proc.communicate(timeout=0.2)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+            returncode = proc.returncode
+        if cancel_event is not None and cancel_event.is_set():
+            raise InterruptedError("H.264 encoding cancelled")
+    except BaseException:
+        out_p.unlink(missing_ok=True)
+        raise
+    if returncode != 0 or not out_p.is_file():
+        out_p.unlink(missing_ok=True)
         raise RuntimeError(
-            f"FFmpeg H.264 re-encode ({bitrate_kbps} kbps) failed: {proc.stderr[-300:]}"
+            f"FFmpeg H.264 re-encode ({bitrate_kbps} kbps) failed: {stderr[-300:]}"
         )
 
     return {

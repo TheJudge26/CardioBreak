@@ -68,6 +68,7 @@ class StressConfigRequest(BaseModel):
     preset: Literal["clean", "2000k", "1000k", "500k", "250k"] | None = None
     input_mode: Literal["raw", "injected"] | None = None
     window_sec: Literal[6, 10, 15, 6.0, 10.0, 15.0] | None = None
+    codec: Literal["jpeg", "h264"] | None = None
 
 
 class PulseWindowRequest(BaseModel):
@@ -192,6 +193,7 @@ def create_app(
                 preset=body.preset,
                 input_mode=body.input_mode,
                 window_sec=float(body.window_sec) if body.window_sec is not None else None,
+                codec=body.codec,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc

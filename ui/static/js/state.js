@@ -34,6 +34,7 @@ export const state = {
   act4View: "benchmarks",
   stressPreset: "500k",
   stressInput: "raw",
+  stressCodec: "jpeg",
   stressWindowSec: 10,
   pulseWindowSec: 15,
   focusedMetric: null,
@@ -127,6 +128,7 @@ export function resetClientStateDefaults() {
   state.targetBpm = 105;
   state.stressPreset = "500k";
   state.stressInput = "raw";
+  state.stressCodec = "jpeg";
   state.stressWindowSec = 10;
   state.pulseWindowSec = 15;
   state.focusedMetric = null;

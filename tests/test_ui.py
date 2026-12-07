@@ -643,6 +643,277 @@ class TestLivePulseInjector(unittest.TestCase):
         self.assertEqual(composed.dtype, np.uint8)
 
 
+class TestH264Stress(unittest.TestCase):
+    """Actual codec checks plus cancellation/cleanup around static Act 4 sources."""
+
+    @staticmethod
+    def _make_video(root: Path, frame_count: int = 150) -> Path:
+        path = root / "moving-pulse.avi"
+        writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 20.0, (160, 120))
+        if not writer.isOpened():
+            raise RuntimeError("Could not create the compression test video")
+        yy, xx = np.mgrid[:120, :160]
+        base = _make_synthetic_face_frame(160, 120).astype(np.float64)
+        try:
+            for i in range(frame_count):
+                frame = base.copy()
+                frame[:, :, 1] += 2.5 * np.sin(2 * np.pi * 1.3 * i / 20)
+                frame[:, :, 0] += 12 * np.sin((xx + i) / 9.0)
+                frame[:, :, 2] += 8 * np.cos((yy - i) / 8.0)
+                writer.write(np.clip(frame, 0, 255).astype(np.uint8))
+        finally:
+            writer.release()
+        return path
+
+    @staticmethod
+    def _make_worker(root: Path):
+        from ui.capture import PreviewWorker
+        from ui.manifest import DemoManifest
+
+        return PreviewWorker(DemoManifest.load(assets_dir=root / "assets"), width=160, height=120, target_fps=24)
+
+    def test_real_h264_aligned_playback_bitrate_telemetry_and_clean_reference(self):
+        import imageio_ffmpeg
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            video = self._make_video(root)
+            with patch("ui.capture.create_face_landmarker", return_value=_MockLandmarker()), patch(
+                "ui.capture.mp", SimpleNamespace(Image=lambda **kw: kw, ImageFormat=SimpleNamespace(SRGB=1))
+            ):
+                worker = self._make_worker(root)
+                try:
+                    worker.save_and_activate_upload(video.read_bytes(), video.name, act=4)
+                    worker._apply_pending()
+                    initial = worker.set_stress_config(codec="h264", preset="250k")
+                    self.assertEqual(initial["stress_config"]["codec"], "h264")
+                    job = worker._h264_encoder._job
+                    self.assertTrue(job.done.wait(20), "H.264 encoding timed out")
+                    job.thread.join(timeout=5)
+                    encoded = worker._h264_encoder.snapshot()
+                    self.assertEqual(encoded["encode_status"], "ready", encoded)
+                    output_path = Path(encoded["output_path"])
+                    directory = output_path.parent
+                    self.assertTrue(output_path.is_file())
+                    # Verify the codec and chroma format in the actual MP4 bitstream.
+                    probe = subprocess.run(
+                        [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-i", str(output_path), "-f", "null", "-"],
+                        capture_output=True, text=True, timeout=15,
+                    )
+                    self.assertEqual(probe.returncode, 0, probe.stderr)
+                    self.assertIn("Video: h264", probe.stderr)
+                    self.assertIn("yuv420p", probe.stderr)
+                    with patch("ui.capture.apply_compression_stress", side_effect=AssertionError("H.264 must bypass JPEG simulation")):
+                        for _ in range(145):
+                            self.assertTrue(worker._process_uploaded_stress())
+                    state = worker.state()
+                    config = state["stress_config"]
+                    self.assertEqual(config["pixel_format"], "yuv420p")
+                    self.assertEqual(config["target_bitrate_kbps"], 250)
+                    self.assertGreater(config["file_bitrate_kbps"], 0)
+                    self.assertEqual(config["encoded_size_bytes"], output_path.stat().st_size)
+                    self.assertNotIn("output_path", json.dumps(state))
+                    self.assertAlmostEqual(
+                        config["file_bitrate_kbps"], config["encoded_size_bytes"] * 8 / 7.5 / 1000, delta=0.01
+                    )
+                    self.assertIsNotNone(state["live_stress"]["psnr_db"])
+                    self.assertIsNotNone(state["live_stress"]["stressed_bpm"])
+                    self.assertEqual(worker._cap_left.get(cv2.CAP_PROP_POS_FRAMES), worker._h264_capture.get(cv2.CAP_PROP_POS_FRAMES))
+                    row = state["session_log"]["act4_sweep"]["250k"]
+                    self.assertEqual(row["codec"], "h264")
+                    self.assertEqual(row["target_bitrate_kbps"], 250)
+                    self.assertEqual(row["file_bitrate_kbps"], config["file_bitrate_kbps"])
+
+                    worker.set_stress_config(window_sec=6)
+                    self.assertIs(worker._h264_encoder._job, job)
+                    worker._loop_clip()
+                    self.assertTrue(worker._process_uploaded_stress())
+                    self.assertEqual(worker._cap_left.get(cv2.CAP_PROP_POS_FRAMES), 1)
+                    self.assertEqual(worker._h264_capture.get(cv2.CAP_PROP_POS_FRAMES), 1)
+
+                    clean = worker.set_stress_config(preset="clean")
+                    self.assertFalse(directory.exists())
+                    self.assertIsNone(worker._h264_capture)
+                    self.assertEqual(clean["stress_config"]["encode_status"], "not_required")
+                    self.assertIsNone(clean["stress_config"]["target_bitrate_kbps"])
+                    worker._process_uploaded_stress()
+                    self.assertIsNone(worker.state()["live_stress"]["psnr_db"])
+                finally:
+                    worker.stop()
+
+    def test_cancels_encoding_on_source_replacement_codec_bitrate_clear_reset_and_stop(self):
+        import threading
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            video = self._make_video(root, frame_count=90)
+            data = video.read_bytes()
+            for action in ("source", "replacement", "codec", "bitrate", "clear", "restart", "stop"):
+                with self.subTest(action=action):
+                    started = threading.Event()
+                    outputs = []
+
+                    def held_encode(source, output, *, bitrate_kbps, cancel_event, **kwargs):
+                        output = Path(output)
+                        outputs.append(output)
+                        output.write_bytes(b"partial")
+                        started.set()
+                        if not cancel_event.wait(10):
+                            raise RuntimeError("Test cancellation did not arrive")
+                        # Even a late completed result must be discarded after source change.
+                        output.write_bytes(b"late result")
+                        return {"size_bytes": output.stat().st_size}
+
+                    with patch("forensics_benchmark.reencode_h264_bitrate", side_effect=held_encode):
+                        worker = self._make_worker(root)
+                        try:
+                            worker.save_and_activate_upload(data, video.name, act=4)
+                            worker.set_stress_config(codec="h264")
+                            self.assertTrue(started.wait(10))
+                            old_job = worker._h264_encoder._job
+                            old_upload = Path(worker._uploads.active_clip["path"])
+                            output_dir = old_job.output_path.parent
+                            # Configuration returns while the background encoder is blocked.
+                            self.assertEqual(worker.state()["stress_config"]["encode_status"], "encoding")
+                            if action == "source":
+                                state = worker.set_source({"mode": "live_stress", "camera_source": "browser"})
+                                self.assertEqual(state["stress_config"]["codec"], "jpeg")
+                            elif action == "replacement":
+                                worker.save_and_activate_upload(data, "replacement.avi", act=4)
+                                self.assertFalse(old_upload.exists())
+                            elif action == "codec":
+                                worker.set_stress_config(codec="jpeg")
+                            elif action == "bitrate":
+                                worker.set_stress_config(preset="250k")
+                                self.assertEqual(worker._h264_encoder._job.bitrate_kbps, 250)
+                            elif action == "clear":
+                                worker.clear_uploaded_video()
+                                self.assertFalse(old_upload.exists())
+                            elif action == "restart":
+                                self.assertEqual(worker.restart()["stress_config"]["codec"], "jpeg")
+                            else:
+                                worker.stop()
+                            self.assertTrue(old_job.cancel.is_set())
+                            self.assertFalse(old_job.thread.is_alive())
+                            self.assertFalse(output_dir.exists())
+                        finally:
+                            worker.stop()
+                        self.assertTrue(all(not output.parent.exists() for output in outputs))
+
+    def test_partial_encode_failure_is_reported_and_jpeg_recovers(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            video = self._make_video(root, frame_count=90)
+            output_dirs = []
+
+            def failing_encode(source, output, **kwargs):
+                output = Path(output)
+                output_dirs.append(output.parent)
+                output.write_bytes(b"partial MP4")
+                raise RuntimeError("Encoder unavailable for this test")
+
+            with patch("forensics_benchmark.reencode_h264_bitrate", side_effect=failing_encode), patch(
+                "ui.capture.create_face_landmarker", return_value=_MockLandmarker()
+            ), patch("ui.capture.mp", SimpleNamespace(Image=lambda **kw: kw, ImageFormat=SimpleNamespace(SRGB=1))):
+                worker = self._make_worker(root)
+                try:
+                    worker.save_and_activate_upload(video.read_bytes(), video.name, act=4)
+                    worker._apply_pending()
+                    worker.set_stress_config(codec="h264")
+                    job = worker._h264_encoder._job
+                    self.assertTrue(job.done.wait(10))
+                    job.thread.join(timeout=5)
+                    self.assertTrue(worker._process_uploaded_stress())
+                    state = worker.state()
+                    self.assertEqual(state["stress_config"]["encode_status"], "error")
+                    self.assertIn("Encoder unavailable", state["stress_config"]["encode_error"])
+                    self.assertIsNone(state["live_stress"]["stressed_bpm"])
+                    self.assertEqual(state["session_log"]["act4_sweep"], {})
+                    self.assertTrue(all(not path.exists() for path in output_dirs))
+                    worker.set_stress_config(codec="jpeg")
+                    self.assertTrue(worker._process_uploaded_stress())
+                    self.assertIsNotNone(worker.state()["live_stress"]["psnr_db"])
+                finally:
+                    worker.stop()
+
+    def test_stress_api_codec_validation_keeps_camera_jpeg_and_reports_encode_status(self):
+        from ui.app import create_app
+        import threading
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            video = self._make_video(root, frame_count=90)
+            started = threading.Event()
+
+            def held_encode(source, output, *, cancel_event, **kwargs):
+                started.set()
+                if not cancel_event.wait(10):
+                    raise RuntimeError("Missing cancellation")
+                raise InterruptedError("cancelled")
+
+            worker = self._make_worker(root)
+            with patch("forensics_benchmark.reencode_h264_bitrate", side_effect=held_encode), patch(
+                "ui.capture.create_face_landmarker", return_value=_MockLandmarker()
+            ), patch("ui.capture.mp", SimpleNamespace(Image=lambda **kw: kw, ImageFormat=SimpleNamespace(SRGB=1))):
+                with TestClient(create_app(worker.manifest, worker)) as client:
+                    self.assertEqual(client.post("/api/stress-config", json={"codec": "invalid"}).status_code, 422)
+                    self.assertEqual(client.post("/api/stress-config", json={"codec": "h264"}).status_code, 422)
+                    self.assertEqual(worker.state()["stress_config"]["codec"], "jpeg")
+                    uploaded = client.post("/api/upload", params={"filename": video.name, "act": 4}, content=video.read_bytes())
+                    self.assertEqual(uploaded.status_code, 200)
+                    response = client.post("/api/stress-config", json={"codec": "h264", "preset": "1000k"})
+                    self.assertEqual(response.status_code, 200)
+                    config = response.json()["stress_config"]
+                    self.assertEqual(config["target_bitrate_kbps"], 1000)
+                    self.assertEqual(config["encode_status"], "encoding")
+                    self.assertIsNone(config["file_bitrate_kbps"])
+                    self.assertTrue(started.wait(10))
+                    invalid = client.post("/api/stress-config", json={"input_mode": "injected", "preset": "250k"})
+                    self.assertEqual(invalid.status_code, 422)
+                    self.assertEqual(worker.state()["stress_config"]["preset"], "1000k")
+                    report = client.get("/api/session-report").json()
+                    self.assertEqual(report["stress_config"]["codec"], "h264")
+                    client.post("/api/source", json={"mode": "live_stress", "camera_source": "browser"})
+                    self.assertEqual(worker.state()["stress_config"]["codec"], "jpeg")
+                    self.assertEqual(worker.target_fps, 24)
+
+    def test_ffmpeg_cancellation_kills_process_and_removes_partial_output(self):
+        from forensics_benchmark import reencode_h264_bitrate
+        import threading
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            video = self._make_video(root, frame_count=5)
+            output = root / "cancelled.mp4"
+            cancelled = threading.Event()
+
+            class BlockedProcess:
+                killed = False
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    pass
+
+                def communicate(self, timeout=None):
+                    if timeout is not None:
+                        output.write_bytes(b"partial H.264")
+                        cancelled.set()
+                        raise subprocess.TimeoutExpired("ffmpeg", timeout)
+                    return "", "cancelled"
+
+                def kill(self):
+                    self.killed = True
+
+            process = BlockedProcess()
+            with patch("forensics_benchmark.subprocess.Popen", return_value=process):
+                with self.assertRaises(InterruptedError):
+                    reencode_h264_bitrate(video, output, 500, cancel_event=cancelled)
+            self.assertTrue(process.killed)
+            self.assertFalse(output.exists())
+
+
 class TestPreviewWorkerAndFastAPIWebSocket(unittest.TestCase):
     """Tests for PreviewWorker browser ingestion, live attack mode, and FastAPI WebSocket API."""
 
