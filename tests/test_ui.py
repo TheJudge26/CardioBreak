@@ -879,8 +879,10 @@ class TestH264Stress(unittest.TestCase):
 
     def test_ffmpeg_cancellation_kills_process_and_removes_partial_output(self):
         from forensics_benchmark import reencode_h264_bitrate
+        import imageio_ffmpeg
         import threading
 
+        ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             video = self._make_video(root, frame_count=5)
@@ -907,7 +909,9 @@ class TestH264Stress(unittest.TestCase):
                     self.killed = True
 
             process = BlockedProcess()
-            with patch("forensics_benchmark.subprocess.Popen", return_value=process):
+            with patch("forensics_benchmark.imageio_ffmpeg.get_ffmpeg_exe", return_value=ffmpeg_exe), patch(
+                "forensics_benchmark.subprocess.Popen", return_value=process
+            ):
                 with self.assertRaises(InterruptedError):
                     reencode_h264_bitrate(video, output, 500, cancel_event=cancelled)
             self.assertTrue(process.killed)

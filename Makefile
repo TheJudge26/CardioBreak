@@ -11,7 +11,8 @@
 #   make demo       -> Stream attacked deepfake playlist with < Prev / Next >
 #   make results    -> Print saved Colab metrics cleanly in the terminal
 #   make figures    -> Open the 5 saved PNG charts in File Explorer
-#   make test       -> Run all 118 offline tests
+#   make test       -> Run all 123 offline tests
+#   make test-h264  -> Verify real H.264 playback, telemetry & temporary-file cleanup
 #
 # Overriding settings from the terminal:
 #   make demo METHOD=chrom
@@ -42,7 +43,7 @@ MAX_CLIPS  ?= 2
 .DEFAULT_GOAL := help
 
 .PHONY: help check-drive prepare ui webcam demo compare ubfc rppg-clip detector attack benchmark \
-        results figures test test-fast clean
+        results figures test test-fast test-h264 clean
 
 # ----------------------------------------------------------------------------
 # 1. HELP MENU
@@ -53,6 +54,7 @@ help:
 	@echo "CardioBreak - Available Commands:"
 	@echo "  make prepare     Prepare clips, figures, metrics manifest & available DFD weights"
 	@echo "  make ui          Launch local live-camera web UI (http://localhost:8000)"
+	@echo "                   Act 4 Codec: Fast JPEG Sim or Real H.264 yuv420p (uploads)"
 	@echo "  make webcam      Start live webcam heart-rate monitor (POS/CHROM + Open button)"
 	@echo "  make demo        Stream the 9 attacked deepfake samples with Prev/Next buttons"
 	@echo "  make compare     Switch between 1 original deepfake and its fake-pulse copy"
@@ -63,8 +65,9 @@ help:
 	@echo "  make detector    Run deepfake detector using cached Drive ROI signals"
 	@echo "  make attack      Run quick adversarial pulse attack on MAX_CLIPS=$(MAX_CLIPS) clips"
 	@echo "  make benchmark   Run full stress-test benchmark pipeline (corneal/bitrate/window)"
-	@echo "  make test        Run all 118 offline unit and integration tests"
+	@echo "  make test        Run all 123 offline unit and integration tests"
 	@echo "  make test-fast   Run the 13 fast benchmark + demo UI tests (~20s)"
+	@echo "  make test-h264   Run 6 focused H.264 playback, telemetry and cleanup checks"
 	@echo "  make clean       Remove local __pycache__ and temporary local cache files"
 	@echo ""
 
@@ -88,6 +91,8 @@ prepare: check-drive
 
 # Launches the local FastAPI + browser getUserMedia real-time camera web console.
 # Works across Windows, WSL2, macOS, and Linux at http://localhost:8000.
+# Act 4 offers Fast JPEG Sim for camera/uploads and async Real H.264 yuv420p
+# pre-encoding for uploaded clips; the live camera path remains at 24 FPS.
 ui:
 	"$(PYTHON)" -m ui --model "$(MODEL)"
 
@@ -163,7 +168,7 @@ benchmark: check-drive
 # 5. TESTING & MAINTENANCE
 # ----------------------------------------------------------------------------
 
-# Runs all 118 offline unit and integration tests (no datasets or camera needed).
+# Runs all 123 offline unit and integration tests (no datasets or camera needed).
 # Treats any Python ResourceWarning as a hard failure to catch unclosed files/videos.
 test:
 	"$(PYTHON)" -W error::ResourceWarning -m unittest discover -s tests -v
@@ -171,6 +176,11 @@ test:
 # Quick test suite: runs only the 13 benchmark + live demo UI tests (~20s).
 test-fast:
 	"$(PYTHON)" -W error::ResourceWarning -m unittest tests/test_forensics_benchmark.py -v
+
+# Verifies actual MP4 codec/range, aligned playback, bitrate telemetry, and
+# cancellation/cleanup on Windows using imageio-ffmpeg's bundled executable.
+test-h264:
+	"$(PYTHON)" -W error::ResourceWarning -m unittest tests.test_ui.TestH264Stress tests.test_forensics_benchmark.TestBitrateWindowAndPlots.test_reencode_h264_landmark_cache_and_plots -v
 
 # Cleans local temporary caches and Python bytecode inside D:\CardioBreak.
 # Safe to run anytime: never modifies source files, models/, or Google Drive (G:).
