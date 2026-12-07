@@ -15,6 +15,7 @@ CardioBreak investigates whether biological "heartbeat" signals hidden in facial
 3. **Spoof the Detector (`pulse_attacker.py`):** Takes deepfakes caught by Step 2 and injects an imperceptible fake heartbeat (`amplitude = 0.8`, `Mean PSNR = 54.35 dB`) across a feathered skin mask (excluding eyes, eyebrows, and mouth) using 8-bit TPDF dithering and lossless `FFV1` (`.mkv`) output across three tiers (`Variant A` sine, `Variant B` HRV drift, `Variant C` per-patch jitter).
 4. **Stress-Test Limits (`forensics_benchmark.py`):** Evaluates a corneal specular reflection feasibility study, an H.264 compression sweep (`4000 → 250 kbps`), a `10s` vs. `30s` window sweep, `1,000`-iteration subject/component bootstrap confidence intervals, and exports publication PNG figures.
 5. **Live Demo & Visual Comparison (`webcam_demo.py`):** Interactive real-time viewer (`POS` / `CHROM` BPM, spectral `SNR`, face outline, pulse wave sparkline) supporting live webcam input, video files, and folder playlists with clickable UI controls. Note: `webcam_demo.py` extracts **heart rate (`BPM`)**, whereas real-vs-fake classification is performed by `deepfake_detector.py`.
+6. **Live Forensic Lab (`ui/`):** Browser console for pulse tracking, multi-ROI proxy detection, pulse injection, and compression stress, with prepared demo clips, local video uploads, benchmark charts, and session scorecards.
 
 ---
 
@@ -31,6 +32,8 @@ CardioBreak/
 ├── Makefile                # Short presentation & workflow commands (`make help`)
 ├── requirements.txt        # Python dependencies
 ├── REPORT.md               # Complete experimental report, tables & Szeliski mapping
+├── docs/figures/            # Five published PNG figures embedded in REPORT.md
+├── demo_assets/             # Generated local presenter pack (`make prepare`, ignored by Git)
 ├── models/
 │   └── face_landmarker.task
 ├── data/                   # Local placeholder folders (optional; Drive streaming supported)
@@ -43,14 +46,14 @@ CardioBreak/
     ├── test_deepfake_detector.py    # Detector & identity-splitting tests (15 tests)
     ├── test_pulse_attacker.py       # Adversarial TPDF, FFV1 & OOF attack tests (7 tests)
     ├── test_forensics_benchmark.py  # Benchmark, corneal, bitrate & demo UI tests (13 tests)
-    └── test_ui.py                   # Live Forensic Lab API, WebSocket & DSP tests (29 tests)
+    └── test_ui.py                   # Live Forensic Lab API, WebSocket & DSP tests (32 tests)
 ```
 
 ---
 
 ## Quick Start (Local — No Datasets Required)
 
-> **Python Note:** `Python 3.12` is recommended for live webcam/video tracking (`mediapipe`); all `108` offline tests mock MediaPipe calls and also run cleanly on `Python 3.14`.
+> **Python Note:** The project's `.venv` uses `Python 3.12` for MediaPipe and the FastAPI/Uvicorn console. The `111` offline tests mock MediaPipe calls and require no datasets or camera.
 
 ### 1. Set Up Environment
 ```powershell
@@ -64,10 +67,16 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-### 2. Run Live Camera Web UI, OpenCV Monitor, or Offline Tests
+### 2. Prepare Demo Assets & Start the Console
+
 ```powershell
-# Local real-time laptop-camera web UI (http://localhost:8000)
-# Uses browser getUserMedia over local WebSocket — works on Windows, WSL2, macOS & Linux
+# (Optional, when Google Drive is mounted) Populate demo_assets/ with sample DFD/attacked
+# clips, the 5 published PNG figures, and manifest.json for Acts 1-4:
+make prepare
+# or: .venv\Scripts\python.exe -m ui.prepare_demo --drive "G:/My Drive/CardioBreak_Data"
+
+# Local real-time Live Forensic Lab web console (http://localhost:8000)
+# Works even without demo_assets/ using your live webcam or uploaded local video clips
 make ui
 # or Windows: .venv\Scripts\python.exe -m ui  |  Linux/macOS: .venv/bin/python -m ui
 
@@ -77,8 +86,31 @@ make webcam
 
 # Run all offline tests (no datasets or camera required)
 make test
-# or: python -W error::ResourceWarning -m unittest discover -s tests -v
+# or Windows: .venv\Scripts\python.exe -W error::ResourceWarning -m unittest discover -s tests -v
 ```
+
+`make prepare` reads the mounted `CardioBreak_Data` folder and copies up to two matched real/fake clip pairs plus available attacked variants into `demo_assets/clips/`, copies the published PNG charts into `demo_assets/figures/`, and writes asset paths and normalized M1–M4 metrics to `demo_assets/manifest.json`. It also downloads the Face Landmarker model if missing. This local pack lets you disconnect Drive before presenting. The generated pack stays out of Git; the report's five published charts are kept separately in `docs/figures/`.
+
+For a different mount, run `make prepare DRIVE_DATA="H:/My Drive/CardioBreak_Data"`. The direct CLI also accepts `--max-pairs 3` to include more examples and `--no-download-model` to skip model preparation. Verify a prepared pack with:
+
+```powershell
+.venv\Scripts\python.exe -m ui.prepare_demo --check-only
+```
+
+Drive-dependent Make targets check `DRIVE_DATA` first and print a setup tip if the folder is missing. `make ui`, `make webcam`, and `make test` work without a Drive mount.
+
+### Live Forensic Lab Web Console (`ui/`)
+
+The local web console (`make ui`) walks through all four research stages interactively in your browser:
+
+- **Act 1 — Pulse:** Real-time `POS` / `CHROM` heart-rate (`BPM`), rolling waveform, `42–180 BPM` FFT spectrum, and forehead/cheek ROI tracking across `6s`, `10s`, and `15s` windows.
+- **Act 2 — Detect:** Live 3-ROI physiology proxy scoring (`forehead`, `left_cheek`, `right_cheek` coherence, narrowband PLV, and BPM spread; `0.50` decision threshold) with a **Simulate deepfake** toggle (`REAL` $\to$ `FAKE`) and prepared DFD real/fake clip inspection. The offline research results use the trained 51-feature DFD classifier.
+- **Act 3 — Break (Attack):** Real-time synthetic pulse injection (`Variant A` sine, `Variant B` HRV drift, `Variant C` per-patch jitter; `60–140 BPM` target slider; adjustable amplitude) over a feathered skin matte (`TPDF`-dithered), with **Split**, **Delta $\times$25** heatmap, and **8$\times$** display-boost views plus live PSNR.
+- **Act 4 — Stress & Benchmarks:** Live compression presets (`4M` clean reference $\to$ `250k`) and window (`6s` / `10s` / `15s`) stress view alongside interactive `M1–M4` benchmark charts, saved PNG figure viewer, and live session scorecard (`Export JSON`). Live stress uses spatial downscaling and JPEG quantization; the saved research bitrate sweep uses FFmpeg H.264 with `yuv420p`.
+
+Click **Upload video** or drag a local `.mp4`, `.avi`, `.mkv`, or `.mov` file (up to `500 MB`) onto the stage. The uploaded clip stays selected as you move through Acts 1–4 and is processed by the local Python server. The default server binds to `127.0.0.1`.
+
+**Browser camera** is the default: click **Start camera**, grant access, then choose a device from the camera selector and use **Mirror** as needed. Frames travel through the local `/ws/camera` WebSocket, which also works when Python runs in WSL2. If browser capture fails, choose the **OpenCV** fallback to capture a camera attached to the Python host; the host must have access to that device.
 
 ### Interactive Viewer Controls (`webcam_demo.py`)
 Inside the viewer window, you can use either mouse clicks or keyboard shortcuts:
@@ -103,6 +135,9 @@ Instead of downloading gigabytes of video files permanently to your hard drive, 
    - Google Drive mounts as a virtual drive letter (usually `G:\My Drive\CardioBreak_Data`). Files take almost zero permanent disk space and download on demand only when opened.
 3. **Run Immediately Using `make` Shortcuts:**
    ```powershell
+   # Populate demo_assets/ (sample clip pairs, PNG figures, and manifest.json) for make ui
+   make prepare
+
    # View all 9 attacked deepfake samples (variants A, B, C) with Next/Prev buttons
    make demo
 
@@ -165,6 +200,7 @@ Run `make help` anytime to see every shortcut defined in [Makefile](Makefile):
 | Command | Description | Default / Options |
 |---|---|---|
 | `make help` | Show available commands in terminal | Default goal |
+| `make prepare` | Copy Drive clip pairs, PNG figures & `manifest.json` into `demo_assets/` | `DRIVE_DATA="G:/My Drive/CardioBreak_Data"` |
 | `make ui` | Launch local real-time laptop-camera web UI (`http://localhost:8000`) | Uses browser `getUserMedia` + WebSocket |
 | `make webcam` | Live webcam BPM monitor | `METHOD=pos` (`chrom`), `WINDOW=10` |
 | `make demo` | Stream all 9 attacked deepfake samples | `DRIVE_DATA="G:/My Drive/CardioBreak_Data"` |
@@ -176,7 +212,7 @@ Run `make help` anytime to see every shortcut defined in [Makefile](Makefile):
 | `make detector` | Run 5-fold identity-disjoint deepfake detector | `MAX_PAIRS=80`, reuses `m2_roi_signals` |
 | `make attack` | Run adversarial pulse injection bypass test | `MAX_CLIPS=2` (`MAX_CLIPS=36` for all) |
 | `make benchmark` | Run corneal, bitrate, window sweeps & plot generation | Saves locally under `cache/` & `figures/` |
-| `make test` | Run all `108` offline tests (`ResourceWarning` = error) | No datasets needed |
+| `make test` | Run all `111` offline tests (`ResourceWarning` = error) | No datasets needed |
 | `make test-fast` | Run `13` benchmark & live demo UI tests (`~20s`) | Quick check |
 | `make clean` | Clean local `__pycache__`, `cache/`, local test `.mkv`s | Never touches `G:` |
 

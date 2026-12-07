@@ -47,6 +47,10 @@ RGB traces are extracted from forehead, left cheek, and right cheek skin ROIs af
 
 **Takeaway:** Motion-orthogonal chrominance projection (POS and CHROM) halves resting/talking motion artifacts relative to raw Green (`2.73 / 3.06` vs. `5.40 BPM` at `15s`), and longer analysis windows systematically tighten confidence intervals as Rayleigh frequency resolution improves from `6.0` to `2.0 BPM`.
 
+![Figure 1: UBFC-rPPG heart-rate MAE with 95% subject bootstrap confidence intervals and the 5 BPM gate.](docs/figures/fig1_m1_hr_ci.png)
+
+*Figure 1. Published M1 heart-rate validation results.*
+
 ---
 
 ## 4. Milestone 2: Matched-Source Baseline Deepfake Detector ([deepfake_detector.py](deepfake_detector.py))
@@ -64,6 +68,10 @@ RGB traces are extracted from forehead, left cheek, and right cheek skin ROIs af
 | **`Coherence + PLV + MultiBandPivot`** | **`51`** | **`0.6685`** (`95% CI: [0.5671, 0.7677]`) | `0.6664 ± 0.0991` | `0.6230` (`95% CI: [0.5556, 0.6991]`) | **PASS** |
 
 When pure `0.7–14.0 Hz` Welch coherence alone scored `0.5516`, executing the **Pivot Rule** (adding 12 Hilbert Phase-Locking Value & cross-correlation features + 21 multi-band `0.7–1.5`, `1.5–3.0`, `3.0–6.0`, `6.0–14.0 Hz` log-PSD ratios, spectral entropy, and cardiac PAPR) pushed 5-fold Video ROC-AUC to **`0.6685`**, yielding **`36` true-positive fake clips** for Milestone 3 red-teaming.
+
+![Figure 2: Matched DFD detector ablation from coherence through PLV and spectral pivot features.](docs/figures/fig2_m2_ablation.png)
+
+*Figure 2. Published M2 feature ablation and detector gate results.*
 
 ---
 
@@ -88,6 +96,10 @@ An amplitude sweep across `{0.25, 0.40, 0.60, 0.80, 1.00, 1.50}` revealed a clea
 
 **Finding:** At `54.35 dB` PSNR (visually imperceptible), all three synthetic pulse tiers collapse the matched detector's ROC-AUC well below the `0.65` viability threshold (`0.6129 → 0.5871`). Variant C produces the largest global score ranking drop (`+0.0815`) because small regional phase/amplitude jitter matches natural pulse transit dispersion rather than over-synchronizing symmetric cross-cheek zero-lag correlation.
 
+![Figure 3: Lossless pulse attack ROC-AUC collapse for Variants A, B, and C with 95% component bootstrap confidence intervals.](docs/figures/fig3_m3_attack_collapse.png)
+
+*Figure 3. Published M3 attack results at amplitude `0.8`.*
+
 ---
 
 ## 6. Milestone 4: Corneal Feasibility Study & Stress Sweeps ([forensics_benchmark.py](forensics_benchmark.py))
@@ -111,12 +123,30 @@ Using 6-point Eye Aspect Ratio (`EAR >= 0.20`) blink filtering, iris-centered cr
 
 Double H.264 recompression with `4:2:0` chroma subsampling shifts chrominance/residual distributions immediately even at `4000 kbps`, collapsing ROC-AUC to `0.5694–0.6111` and elevating real-clip false positives (`41.7%–66.7%`). This quantitatively justifies Milestone 3's strict lossless `FFV1 rgb24` constraint.
 
+![Figure 4: Detector ROC-AUC and false-positive rate across the H.264 bitrate sweep from 4000 to 250 kbps.](docs/figures/fig4_m4_bitrate_sweep.png)
+
+*Figure 4. Published M4 H.264 compression stress results.*
+
 ### 6.3 Window Duration Sweep (`10s` vs. `30s`)
 - **UBFC-rPPG (`n = 8`, stationary heart-rate estimation):** Extending `10s → 30s` improves spectral bin resolution (`6.0 → 2.0 BPM`) and lowers MAE (`POS: 2.97 → 2.51`, `CHROM: 3.36 → 2.42`, `Green: 6.53 → 3.96 BPM`) at the cost of `3x` higher startup latency.
 - **DFD Deepfake Detection (`n = 25` usable clips):** Increasing window length from **`10s`** (`ROC-AUC = 0.6026`, `Acc = 0.5600`) to **`30s`** (`ROC-AUC = 0.4615`, `Acc = 0.5200`) degrades detection because `30s` reduces per-clip window counts (fewer majority-vote samples) and integrates speech/head-pose changes across long windows.
 
-### 6.4 Live Real-Time Webcam & Playlist Demo ([webcam_demo.py](webcam_demo.py))
-`RealtimeRPPGTracker` buffers sliding `10s` forehead/cheek RGB traces, uniformly resamples timestamps to `30.0 Hz` to compensate for webcam frame-rate jitter, updates `POS`/`CHROM` + spectral SNR every `0.5s`, and overlays facial contours plus a scrolling pulse sparkline. Supports live webcam capture (`make webcam`), file/folder playlists (`make demo`, `make compare`), clickable `< Prev` / `Next >` / `Mode` / `Open` buttons, and clean `q` / `ESC` / `[X]` exit handling.
+![Figure 5: Window-duration comparison and corneal reflection IoU and NCC feasibility results.](docs/figures/fig5_m4_window_corneal.png)
+
+*Figure 5. Published M4 window sweep and corneal negative result (Sections 6.1 and 6.3).*
+
+### 6.4 Live Real-Time Webcam Demo & Forensic Web Console ([webcam_demo.py](webcam_demo.py), [ui/](ui/app.py))
+
+The standalone **OpenCV viewer** (`webcam_demo.py`) uses `RealtimeRPPGTracker` to buffer sliding `10s` forehead/cheek RGB traces, uniformly resample timestamps to `30.0 Hz` for webcam frame-rate jitter, and update `POS`/`CHROM` + spectral SNR every `0.5s`. Facial contours and a scrolling pulse sparkline accompany live webcam capture (`make webcam`) or file/folder playlists (`make demo`, `make compare`). Clickable `< Prev` / `Next >` / `Mode` / `Open` buttons and `q` / `ESC` / `[X]` support presentation playback and clean exit.
+
+The **Live Forensic Lab web console** (`ui/`, `make ui`) serves a local FastAPI application with MJPEG previews and browser `getUserMedia` input over `/ws/camera`:
+
+- **Act 1 — Pulse:** `POS`/`CHROM` BPM, cardiac FFT spectra, and tracked facial ROIs over `6s`, `10s`, or `15s` windows.
+- **Act 2 — Detect:** `LiveDetectorAnalyzer` multi-ROI physiology proxy, `LiveDeepfakeSimulator` toggle, and prepared DFD real/fake clip inspection. Live scores use a `0.50` decision threshold; the reported M2 benchmark uses the trained 51-feature DFD classifier.
+- **Act 3 — Attack:** `LivePulseInjector` Variants A/B/C over feathered skin alpha maps, with `Split`, `Delta ×25` heatmap, `8×` display boost, and PSNR telemetry.
+- **Act 4 — Stress & Benchmarks:** Clean reference and simulated compression presets labeled `4M → 250k`, `6s`/`10s`/`15s` windows, interactive M1–M4 charts, published PNG figures, and `SessionScorecard` JSON export. Live compression uses spatial downscaling plus JPEG quantization; Section 6.2 reports the separate FFmpeg H.264 `yuv420p` experiment.
+
+The console accepts local `.mp4`/`.avi`/`.mkv`/`.mov` uploads up to `500 MB`, carries the uploaded source across Acts 1–4, and offers browser device selection/mirroring with an OpenCV camera fallback on the Python host. Run `make prepare` (`python -m ui.prepare_demo --drive <CardioBreak_Data>`) before `make ui` to copy sample clips and figures into `demo_assets/` and write the metrics manifest for an offline presentation. Webcam capture and uploads also work without a prepared pack.
 
 ---
 
@@ -124,8 +154,9 @@ Double H.264 recompression with `4:2:0` chroma subsampling shifts chrominance/re
 
 - **Finite connected-component sample size (`n = 5` components across `122` clips):** Because DFD clips form dense actor-swap graphs grouped into `5` identity-disjoint folds, `1,000`-iteration component-level bootstrap `95%` confidence intervals are wide (e.g. M3 AUC-drop CIs span zero despite consistent point drops across all three variants).
 - **Sub-sweep sample caps:** M4 bitrate (`n = 24`) and DFD window (`n = 25`) sweeps were sized to remain CPU/Colab-feasible.
-- **Automated Verification (`tests/`):** `79` offline unit and integration tests validate signal processing, connected-component splits, TPDF dithering, lossless FFV1 roundtrips, corneal metrics, bootstrapping, figure generation, and the interactive viewer (`make test`).
-- **Generated Visualizations ([CardioBreak_Data/figures/](https://drive.google.com/drive/folders/1FOFKjwQAWsqsZ958UAOtzy1g_iSNugil), open locally via `make figures`):**
+- **Automated Verification (`tests/`):** `111` offline unit and integration tests validate signal processing, connected-component splits, TPDF dithering, lossless FFV1 roundtrips, corneal metrics, bootstrapping, figure generation, the OpenCV viewer, and the Live Forensic Lab web console (`make test`).
+- **Step 1.1 Verification:** All `111` tests pass on the project's Python `3.12` environment with no failures or skips under `-W error::ResourceWarning`. Syntax compilation, `git diff --check`, temporary-pack `make prepare`, missing-Drive guards, and HTTP checks for `/` and `/api/health` also pass. The test run still emits the scikit-learn `SVC(probability=True)` FutureWarning and a Starlette/httpx deprecation warning; warning cleanup remains pending in Phase 2.
+- **Published Visualizations:** The five PNGs in [docs/figures/](docs/figures/) are copies of the published [CardioBreak_Data/figures/](https://drive.google.com/drive/folders/1bWOQFzumUKcmqrybDJehmW4Yptrcj8C2) assets and are embedded in Sections 3–6. `make figures` opens the Drive originals; generated local `figures/` and presenter `demo_assets/` remain ignored by Git.
   - `fig1_m1_hr_ci.png` — UBFC-rPPG MAE with 95% subject CI vs. `5.0 BPM` gate
   - `fig2_m2_ablation.png` — M2 feature ablation progression (`0.5516 → 0.6247 → 0.6685`)
   - `fig3_m3_attack_collapse.png` — M3 ROC-AUC collapse across Variants A/B/C (`95%` CI)
