@@ -12,7 +12,7 @@ CardioBreak investigates whether biological "heartbeat" signals hidden in facial
 
 1. **Extract Heartbeat (`rppg_core.py`):** Tracks facial landmarks on the forehead and cheeks, isolates skin pixels, filters subtle color fluctuations (`0.7–3.0 Hz` / `42–180 BPM`), and recovers heart rate using **Green**, **CHROM**, and **POS** pulse extraction.
 2. **Detect Deepfakes (`deepfake_detector.py`):** Checks whether a face shares a genuine, spatially consistent pulse across 3 skin regions (`forehead`, `left_cheek`, `right_cheek`) using `51` features (`Welch coherence`, `PLV / cross-correlation`, and multi-band spectral ratios, entropy, and `PAPR`), evaluated with leak-free dual-identity connected-component cross-validation.
-3. **Spoof the Detector (`pulse_attacker.py`):** Takes deepfakes caught by Step 2 and injects an imperceptible fake heartbeat (`amplitude = 0.8`, `Mean PSNR = 54.35 dB`) across a feathered skin mask (excluding eyes, eyebrows, and mouth) using 8-bit TPDF dithering and lossless `FFV1` (`.mkv`) output across three tiers (`Variant A` sine, `Variant B` HRV drift, `Variant C` per-patch jitter).
+3. **Spoof the Detector (`pulse_attacker.py`):** Takes deepfakes caught by Step 2 and injects a fake heartbeat across a feathered skin mask (excluding eyes, eyebrows, and mouth) using 8-bit TPDF dithering and lossless `FFV1` (`.mkv`) output across four tiers (`Variant A` sine, `Variant B` HRV drift, `Variant C` per-patch jitter, `Variant D` arterial harmonic notch). Published A–C measurements use `amplitude = 0.8` with `Mean PSNR = 54.35 dB`; Variant D's research measurements are pending.
 4. **Stress-Test Limits (`forensics_benchmark.py`):** Evaluates a corneal specular reflection feasibility study, an H.264 compression sweep (`4000 → 250 kbps`), a `10s` vs. `30s` window sweep, `1,000`-iteration subject/component bootstrap confidence intervals, and exports publication PNG figures.
 5. **Live Demo & Visual Comparison (`webcam_demo.py`):** Interactive real-time viewer (`POS` / `CHROM` BPM, spectral `SNR`, face outline, pulse wave sparkline) supporting live webcam input, video files, and folder playlists with clickable UI controls. Note: `webcam_demo.py` extracts **heart rate (`BPM`)**, whereas real-vs-fake classification is performed by `deepfake_detector.py`.
 6. **Live Forensic Lab (`ui/`):** Browser console for pulse tracking, multi-ROI proxy detection, pulse injection, and compression stress, with prepared demo clips, local video uploads, benchmark charts, and session scorecards.
@@ -25,14 +25,16 @@ CardioBreak investigates whether biological "heartbeat" signals hidden in facial
 CardioBreak/
 ├── rppg_core.py            # Step 1: Green, CHROM, POS extractors, ROI masks & UBFC clip eval
 ├── deepfake_detector.py    # Step 2: Identity-disjoint DFD/FF++ coherence & spectral detector
-├── pulse_attacker.py       # Step 3: Lossless FFV1 + TPDF synthetic pulse injector (Variants A/B/C)
+├── pulse_attacker.py       # Step 3: Lossless FFV1 + TPDF synthetic pulse injector (Variants A/B/C/D)
 ├── forensics_benchmark.py  # Step 4: Corneal study, H.264/window sweeps, 1,000-iter CIs & plots
 ├── webcam_demo.py          # Interactive webcam & video-playlist rPPG viewer
 ├── ui/                     # Local FastAPI + WebSocket Live Forensic Lab web console
 ├── Makefile                # Short presentation & workflow commands (`make help`)
 ├── requirements.txt        # Python dependencies
 ├── REPORT.md               # Complete experimental report, tables & Szeliski mapping
-├── docs/figures/            # Five published PNG figures embedded in REPORT.md
+├── docs/
+│   ├── figures/             # Five published PNG figures embedded in REPORT.md
+│   └── UPGRADE_ROADMAP.md   # Phase 1–4 implementation status and remaining research runs
 ├── demo_assets/             # Generated local presenter pack (`make prepare`, ignored by Git)
 ├── models/
 │   ├── face_landmarker.task
@@ -45,18 +47,18 @@ CardioBreak/
     ├── __init__.py
     ├── test_rppg_core.py            # Core rPPG signals, portable caches & tracker lifecycle (52 tests)
     ├── test_deepfake_detector.py    # Detector, SVM calibration, portable weights & splits (24 tests)
-    ├── test_pulse_attacker.py       # Adversarial TPDF, FFV1 & OOF attack tests (7 tests)
+    ├── test_pulse_attacker.py       # Modulation, TPDF, Variant D, FFV1 & paired OOF tests (17 tests)
     ├── test_forensics_benchmark.py  # Benchmark, corneal, bitrate & demo UI tests (13 tests)
-    └── test_ui.py                   # Live Forensic Lab API, pipelines, WebSocket & H.264 (43 tests)
+    └── test_ui.py                   # Live Forensic Lab API, pipelines, WebSocket & H.264 (47 tests)
 ```
 
-The web console's `PreviewWorker` in `ui/capture.py` owns capture handles, source transitions, locks, uploads, and MJPEG publishing. `ui/camera_pipeline.py` handles camera frame analysis and rendering; `ui/clip_pipeline.py` handles single clips, uploaded attacks, JPEG/H.264 stress, and prepared comparison pairs. Both operate on the worker's existing state, so source-generation checks and analysis buffers remain shared. Telemetry formatting, upload storage, and H.264 encoding retain their dedicated `telemetry.py`, `uploads.py`, and `compression.py` helpers. Run `make test-ui` for the `43` UI/API/pipeline tests with every Python warning treated as an error.
+The web console's `PreviewWorker` in `ui/capture.py` owns capture handles, source transitions, locks, uploads, and MJPEG publishing. `ui/camera_pipeline.py` handles camera frame analysis and rendering; `ui/clip_pipeline.py` handles single clips, uploaded attacks, JPEG/H.264 stress, and prepared comparison pairs. Both operate on the worker's existing state, so source-generation checks and analysis buffers remain shared. Telemetry formatting, upload storage, and H.264 encoding retain their dedicated `telemetry.py`, `uploads.py`, and `compression.py` helpers. Run `make test-ui` for the `47` UI/API/pipeline tests with every Python warning treated as an error.
 
 ---
 
 ## Quick Start (Local — No Datasets Required)
 
-> **Python Note:** The project's `.venv` uses `Python 3.12` for MediaPipe and the FastAPI/Uvicorn console. The `139` offline tests mock MediaPipe calls and require no datasets or camera. Codec tests use the real FFmpeg executable bundled with `imageio-ffmpeg`. `make test` treats both `ResourceWarning` and `FutureWarning` as errors. Current Starlette test clients use `httpx2`; requirements also retain `httpx` for older FastAPI/Starlette versions.
+> **Python Note:** The project's `.venv` uses `Python 3.12` for MediaPipe and the FastAPI/Uvicorn console. The `153` offline tests mock MediaPipe calls and require no datasets or camera. Codec tests use the real FFmpeg executable bundled with `imageio-ffmpeg`. `make test` treats both `ResourceWarning` and `FutureWarning` as errors. Current Starlette test clients use `httpx2`; requirements also retain `httpx` for older FastAPI/Starlette versions.
 
 ### 1. Set Up Environment
 ```powershell
@@ -110,12 +112,51 @@ The local web console (`make ui`) walks through all four research stages interac
 
 - **Act 1 — Pulse:** Real-time `POS` / `CHROM` heart-rate (`BPM`), rolling waveform, `42–180 BPM` FFT spectrum, and forehead/cheek ROI tracking across `6s`, `10s`, and `15s` windows.
 - **Act 2 — Detect:** Select **Proxy · webcam** (default, `0.50` decision threshold) or **Trained DFD · 51 features** (`0.65` UI threshold) using the **Scoring engine** selector. Both show the active model and gate. Supports the **Simulate deepfake** toggle and prepared DFD real/fake clip inspection; trained mode recomputes scores from the current ROI window.
-- **Act 3 — Break (Attack):** Real-time synthetic pulse injection (`Variant A` sine, `Variant B` HRV drift, `Variant C` per-patch jitter; `60–140 BPM` target slider; adjustable amplitude) over a feathered skin matte (`TPDF`-dithered), with **Split**, **Delta $\times$25** heatmap, and **8$\times$** display-boost views plus live PSNR. The selected scoring engine evaluates both the original and injected sides, including prepared comparison clips in trained mode.
+- **Act 3 — Break (Attack):** Real-time synthetic pulse injection (`Variant A` sine, `Variant B` HRV drift, `Variant C` per-patch jitter, `Variant D` arterial harmonic notch; `60–140 BPM` target slider; adjustable amplitude) over a feathered skin matte (`TPDF`-dithered). Select **Additive** (default) or brightness-scaled **Relative** modulation, with **Split**, **Delta $\times$25** heatmap, and **8$\times$** display-boost views plus live PSNR. The selected scoring engine evaluates both the original and injected sides, including prepared comparison clips in trained mode.
 - **Act 4 — Stress & Benchmarks:** Compression presets (`4M` clean reference $\to$ `250k`) and window (`6s` / `10s` / `15s`) stress view alongside interactive `M1–M4` benchmark charts, saved PNG figure viewer, and live session scorecard (`Export JSON`). Select **Fast JPEG Sim** for camera or uploaded video, or **Real H.264 yuv420p** for an uploaded clip.
 
 Click **Upload video** or drag a local `.mp4`, `.avi`, `.mkv`, or `.mov` file (up to `500 MB`) onto the stage. The uploaded clip stays selected as you move through Acts 1–4 and is processed by the local Python server. The default server binds to `127.0.0.1`.
 
 **Browser camera** is the default: click **Start camera**, grant access, then choose a device from the camera selector and use **Mirror** as needed. Frames travel through the local `/ws/camera` WebSocket, which also works when Python runs in WSL2. If browser capture fails, choose the **OpenCV** fallback to capture a camera attached to the Python host; the host must have access to that device.
+
+### Pulse Modulation & Paired Comparison
+
+Offline injection and `LivePulseInjector` accept optional `modulation_mode="additive" | "multiplicative"`. Additive preserves the existing pulse delta. Multiplicative (the UI's **Relative** setting) multiplies each channel's delta by `clip(source_intensity / 128.0, 0.4, 1.8)` before TPDF dithering and clipping, approximating constant relative contrast between the gain clamps. Feathered skin masks and display-only boost remain in effect. `/api/attack-config` accepts the same optional field; changing modes resets analysis buffers and the session scorecard, and restart restores additive mode. Session JSON records the selected mode. The selector applies to live and uploaded injection; prepared attacked clips keep their saved modulation.
+
+```powershell
+# Quick multiplicative attack; requires DFD clips and their clean ROI caches:
+make attack MODULATION=multiplicative MAX_CLIPS=2 AMPLITUDE=0.8
+
+# Paired comparison on up to 36 clean true-positive DFD fakes, Variants A/B/C/D:
+make attack-compare COMPARE_CLIPS=36 AMPLITUDE=0.8
+```
+
+`make attack` retains `cache/attack_results.json` for additive runs and uses `cache/attack_results_multiplicative.json` for multiplicative runs, with separate output and ROI-cache directories. Resume checks mode, amplitude, and clean AUC; legacy results without a mode field are treated as additive. `benchmark_modulation_modes` fits the clean identity-disjoint detector folds once and uses identical targets and waveform/dither seeds in both modes. It compares bypass rate, full-baseline ROC-AUC/drop, and PSNR on clips successfully scored in both modes, retaining all other clean scores for AUC. Results include paired counts and per-mode failures in `cache/modulation_comparison.json`, with separate `_additive.json` and `_multiplicative.json` files. Temporary FFV1 videos are purged by default.
+
+The real 36-clip comparison is pending: neither the Drive dataset nor a local DFD dataset is available in the current workspace. Synthetic pulse-recovery and mocked benchmark tests verify implementation behavior; they do not establish an improvement over the published additive results. See [the upgrade roadmap](docs/UPGRADE_ROADMAP.md) for status and subsequent steps.
+
+### Variant D: Arterial Harmonic Pulse (Upgrade Step 3.2)
+
+`generate_variant_d` reuses the seeded HRV phase generator and synthesizes
+`(sin(phi) + 0.25*sin(2*phi - 0.6)) * (1 + 0.12*sin(2*pi*0.25*t + respiratory_phase))`.
+The offline waveform is normalized so its largest absolute sample equals the
+requested amplitude. `LivePulseInjector` shares the carrier/envelope helper but
+uses a conservative amplitude bound: it cannot inspect future frames for
+whole-window peak normalization. Live HRV retains its existing causal integrator,
+so offline and live signals share the waveform definition, not sample-for-sample values.
+
+Select **D** in Act 3 for live or uploaded injection, or pass
+`variant="variant_d"` to `inject_pulse_into_video`. `run_pulse_attack` and
+`make attack` now include A–D by default; `python -m ui.prepare_demo --variant d`
+can prefer prepared D clips. Both additive and multiplicative modes are supported.
+When resuming an A–C result, the runner adds D without rerunning completed tiers,
+preserving its original per-variant waveform/dither seed even when D runs alone.
+
+Tests verify the second-harmonic power ratio (`0.25²`), 0.25 Hz respiratory
+sidebands, HRV reproducibility, amplitude normalization, pulse recovery after real
+FFV1 encoding, live harmonic recovery, and resumed-run pixel parity. D's UI
+benchmark row stays **Pending run** until real DFD measurements are available;
+the published A–C chart and metrics are unchanged.
 
 ### Verify H.264 Compression in Act 4
 
@@ -181,7 +222,7 @@ Instead of downloading gigabytes of video files permanently to your hard drive, 
    # Populate demo_assets/ (sample clip pairs, PNG figures, and manifest.json) for make ui
    make prepare
 
-   # View all 9 attacked deepfake samples (variants A, B, C) with Next/Prev buttons
+   # View available attacked deepfake samples (Variants A-D when prepared) with Next/Prev buttons
    make demo
 
    # Compare an unmodified deepfake clip vs. its pulse-injected Variant B copy
@@ -273,17 +314,18 @@ Run `make help` anytime to see every shortcut defined in [Makefile](Makefile):
 | `make prepare` | Prepare clip pairs, PNG figures, metrics manifest & available DFD JSON weights | `DRIVE_DATA="G:/My Drive/CardioBreak_Data"` |
 | `make ui` | Launch local real-time laptop-camera web UI (`http://localhost:8000`) | Browser `getUserMedia` + WebSocket; `UI_ARGS="--no-browser --port 8001"` overrides CLI options |
 | `make webcam` | Live webcam BPM monitor | `METHOD=pos` (`chrom`), `WINDOW=10` |
-| `make demo` | Stream all 9 attacked deepfake samples | `DRIVE_DATA="G:/My Drive/CardioBreak_Data"` |
+| `make demo` | Stream available attacked deepfake samples (Variants A-D when prepared) | `DRIVE_DATA="G:/My Drive/CardioBreak_Data"` |
 | `make compare` | Side-by-side playlist: original fake vs. injected fake | Toggle via `Next >` (`n`) |
 | `make results` | Print saved Step 1–4 summary metrics in terminal | Reads `$(DRIVE_DATA)/cache/*.json` |
 | `make figures` | Open saved PNG charts folder | Opens `$(DRIVE_DATA)/figures` |
 | `make ubfc` | Run 8-subject UBFC evaluation with 95% CIs | Reuses `rgb_signals` cache |
 | `make rppg-clip` | Evaluate one UBFC recording using RGB caches first; refresh tracker on extraction | `CLIP=6-gt`, Drive `cache/rgb_signals` |
 | `make detector` | Run 5-fold identity-disjoint deepfake detector | `MAX_PAIRS=80`, reuses `m2_roi_signals` |
-| `make attack` | Run adversarial pulse injection bypass test | `MAX_CLIPS=2` (`MAX_CLIPS=36` for all) |
+| `make attack` | Run adversarial pulse injection bypass test | `MAX_CLIPS=2`, `MODULATION=additive` or `multiplicative`, `AMPLITUDE=0.8` |
+| `make attack-compare` | Compare both modulation modes with one frozen OOF baseline | `COMPARE_CLIPS=36`, `AMPLITUDE=0.8`, `MAX_PAIRS=80`; reports paired counts |
 | `make benchmark` | Run corneal, bitrate, window sweeps & plot generation | Saves locally under `cache/` & `figures/` |
-| `make test` | Run all `139` offline tests (`ResourceWarning` / `FutureWarning` = error) | No datasets needed |
-| `make test-ui` | Run all `43` UI/API/pipeline tests (all Python warnings = error) | Covers source-switch races, WebSocket/MJPEG streams, trained scoring, H.264 and cleanup |
+| `make test` | Run all `153` offline tests (`ResourceWarning` / `FutureWarning` = error) | No datasets needed |
+| `make test-ui` | Run all `47` UI/API/pipeline tests (all Python warnings = error) | Covers modulation, Variant D recovery, source-switch races, WebSocket/MJPEG streams, trained scoring, H.264 and cleanup |
 | `make test-fast` | Run `13` benchmark & live demo UI tests (`~20s`) | Quick check |
 | `make test-h264` | Run `6` focused real H.264, playback, cleanup & cancellation checks | Uses bundled FFmpeg; no datasets needed |
 | `make clean` | Clean local `__pycache__`, `cache/`, local test `.mkv`s | Never touches `G:` |

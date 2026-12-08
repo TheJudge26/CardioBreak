@@ -47,6 +47,7 @@ export const state = {
   leftMode: "simulated_fake",
   viewMode: "split",
   amplitude: 1.8,
+  modulationMode: "additive",
   targetBpm: 105,
   draggingBpm: false,
   bpmThrottleTimer: null,
@@ -125,6 +126,7 @@ export function resetClientStateDefaults() {
   state.leftMode = "simulated_fake";
   state.viewMode = "split";
   state.amplitude = 1.8;
+  state.modulationMode = "additive";
   state.targetBpm = 105;
   state.stressPreset = "500k";
   state.stressInput = "raw";

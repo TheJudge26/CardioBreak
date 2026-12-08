@@ -34,7 +34,7 @@ class SourceRequest(BaseModel):
         "uploaded_stress",
     ]
     pair_id: str | None = None
-    variant: Literal["a", "b", "c"] | None = None
+    variant: Literal["a", "b", "c", "d"] | None = None
     camera_source: Literal["browser", "opencv"] | None = None
 
 
@@ -56,12 +56,13 @@ class DetectorConfigRequest(BaseModel):
 
 
 class AttackConfigRequest(BaseModel):
-    variant: Literal["a", "b", "c"] | None = None
+    variant: Literal["a", "b", "c", "d"] | None = None
     target_bpm: float | None = Field(default=None, ge=42.0, le=180.0)
     amplitude: float | None = Field(default=None, ge=0.0, le=10.0)
     visual_boost: float | None = Field(default=None, ge=1.0, le=20.0)
     left_mode: Literal["simulated_fake", "original"] | None = None
     view_mode: Literal["split", "delta", "boost"] | None = None
+    modulation_mode: Literal["additive", "multiplicative"] | None = None
 
 
 class StressConfigRequest(BaseModel):
@@ -181,6 +182,7 @@ def create_app(
                 visual_boost=body.visual_boost,
                 left_mode=body.left_mode,
                 view_mode=body.view_mode,
+                modulation_mode=body.modulation_mode,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc

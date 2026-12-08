@@ -12,8 +12,8 @@
 #   make demo       -> Stream attacked deepfake playlist with < Prev / Next >
 #   make results    -> Print saved Colab metrics cleanly in the terminal
 #   make figures    -> Open the 5 saved PNG charts in File Explorer
-#   make test       -> Run all 139 offline tests (ResourceWarning/FutureWarning = error)
-#   make test-ui    -> Verify all 43 UI/API/pipeline tests (all Python warnings = error)
+#   make test       -> Run all 153 offline tests (ResourceWarning/FutureWarning = error)
+#   make test-ui    -> Verify all 47 UI/API/pipeline tests (all Python warnings = error)
 #   make test-h264  -> Verify real H.264 playback, telemetry & temporary-file cleanup
 #
 # Overriding settings from the terminal:
@@ -41,11 +41,16 @@ CLIP       ?= 6-gt
 MAX_PAIRS  ?= 80
 MAX_CLIPS  ?= 2
 UI_ARGS    ?=
+MODULATION ?= additive
+AMPLITUDE  ?= 0.8
+COMPARE_CLIPS ?= 36
+ATTACK_RESULTS = $(if $(filter additive,$(MODULATION)),cache/attack_results.json,cache/attack_results_$(MODULATION).json)
+ATTACK_CACHE = $(if $(filter additive,$(MODULATION)),$(DRIVE_DATA)/cache/m3_roi_signals_a08,cache/attack_roi_signals)
 
 # Set `make` with no arguments to show the help menu instead of running heavy code.
 .DEFAULT_GOAL := help
 
-.PHONY: help check-drive prepare ui webcam demo compare ubfc rppg-clip detector attack benchmark \
+.PHONY: help check-drive prepare ui webcam demo compare ubfc rppg-clip detector attack attack-compare benchmark \
         results figures test test-ui test-fast test-h264 clean
 
 # ----------------------------------------------------------------------------
@@ -59,8 +64,9 @@ help:
 	@echo "  make ui          Launch local live-camera web UI (http://localhost:8000)"
 	@echo "                   Optional: UI_ARGS='--no-browser --port 8001'"
 	@echo "                   Act 4 Codec: Fast JPEG Sim or Real H.264 yuv420p (uploads)"
+	@echo "                   Act 3 Variants A/B/C/D; Additive (default) or Relative modulation"
 	@echo "  make webcam      Start live webcam heart-rate monitor (POS/CHROM + Open button)"
-	@echo "  make demo        Stream the 9 attacked deepfake samples with Prev/Next buttons"
+	@echo "  make demo        Stream available attacked deepfake samples with Prev/Next buttons"
 	@echo "  make compare     Switch between 1 original deepfake and its fake-pulse copy"
 	@echo "  make results     Print saved M1-M4 experiment metrics from Google Drive JSONs"
 	@echo "  make figures     Open the 5 saved PNG result charts from Google Drive"
@@ -68,9 +74,11 @@ help:
 	@echo "  make rppg-clip   Run single-clip UBFC check on CLIP=$(CLIP) (RGB cache first)"
 	@echo "  make detector    Run deepfake detector using cached Drive ROI signals"
 	@echo "  make attack      Run quick adversarial pulse attack on MAX_CLIPS=$(MAX_CLIPS) clips"
+	@echo "                   MODULATION=additive or multiplicative; AMPLITUDE=$(AMPLITUDE)"
+	@echo "  make attack-compare  Compare modulation modes on COMPARE_CLIPS=$(COMPARE_CLIPS) TP fakes"
 	@echo "  make benchmark   Run full stress-test benchmark pipeline (corneal/bitrate/window)"
-	@echo "  make test        Run all 139 offline tests (ResourceWarning/FutureWarning = error)"
-	@echo "  make test-ui     Run all 43 UI, API and frame pipeline tests (warnings = error)"
+	@echo "  make test        Run all 153 offline tests (ResourceWarning/FutureWarning = error)"
+	@echo "  make test-ui     Run all 47 UI, API and frame pipeline tests (warnings = error)"
 	@echo "  make test-fast   Run the 13 fast benchmark + demo UI tests (~20s)"
 	@echo "  make test-h264   Run 6 focused H.264 playback, telemetry and cleanup checks"
 	@echo "  make clean       Remove local __pycache__ and temporary local cache files"
@@ -109,8 +117,8 @@ ui:
 webcam:
 	"$(PYTHON)" webcam_demo.py --model "$(MODEL)" --method "$(METHOD)" --window "$(WINDOW)"
 
-# Plays all 9 pre-generated lossless attacked deepfakes stored on Google Drive
-# (variant_a, variant_b, variant_c) as an interactive playlist.
+# Plays available pre-generated lossless attacked deepfakes stored on Google Drive
+# (variant_a, variant_b, variant_c, variant_d) as an interactive playlist.
 # Lets you show the audience how attacked fakes display a clear ~60-80 BPM pulse.
 # Window controls: '< Prev' / 'Next >' (or 'p' / 'n') switch clips live.
 demo: check-drive
@@ -163,11 +171,18 @@ rppg-clip: check-drive
 detector: check-drive
 	"$(PYTHON)" -c "from deepfake_detector import run_deepfake_detector; run_deepfake_detector(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', model_path=r'$(MODEL)', cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', results_path='cache/detector_results.json', max_pairs=$(MAX_PAIRS))"
 
-# Step 3: Injects synthetic pulses (Variants A, B, C) into true-positive
+# Step 3: Injects synthetic pulses (Variants A, B, C, D) into true-positive
 # deepfake clips and measures how well they bypass the Step 2 detector.
 # Defaults to MAX_CLIPS=2 for quick testing; run `make attack MAX_CLIPS=36` for full run.
+# Multiplicative runs use separate outputs/ROI caches and a separate result JSON.
 attack: check-drive
-	"$(PYTHON)" -c "from pulse_attacker import run_pulse_attack; run_pulse_attack(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', model_path=r'$(MODEL)', detector_cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', injected_output_dir='data/injected_samples', attack_cache_dir=r'$(DRIVE_DATA)/cache/m3_roi_signals_a08', results_path='cache/attack_results.json', max_clips=$(MAX_CLIPS))"
+	"$(PYTHON)" -c "from pulse_attacker import run_pulse_attack; run_pulse_attack(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', model_path=r'$(MODEL)', detector_cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', injected_output_dir='data/injected_samples', attack_cache_dir=r'$(ATTACK_CACHE)', results_path=r'$(ATTACK_RESULTS)', max_clips=$(MAX_CLIPS), amplitude=$(AMPLITUDE), modulation_mode='$(MODULATION)')"
+
+# Uses one frozen identity-disjoint detector baseline and identical random seeds.
+# Reports bypass/AUC/PSNR on the common successful clips, with actual sample counts.
+# Writes new local per-mode/comparison JSONs; temporary FFV1 videos are purged.
+attack-compare: check-drive
+	"$(PYTHON)" -c "import json; from pulse_attacker import benchmark_modulation_modes; result = benchmark_modulation_modes(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', model_path=r'$(MODEL)', detector_cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', max_clips=$(COMPARE_CLIPS), amplitude=$(AMPLITUDE), detector_max_pairs=$(MAX_PAIRS)); print(json.dumps(result['comparison'], indent=2))"
 
 # Step 4: Runs the full forensics benchmark locally (corneal study, H.264
 # compression sweep, 10s vs 30s window sweep, UBFC CIs, and PNG plots).
@@ -179,14 +194,14 @@ benchmark: check-drive
 # 5. TESTING & MAINTENANCE
 # ----------------------------------------------------------------------------
 
-# Runs all 139 offline unit and integration tests (no datasets or camera needed).
+# Runs all 153 offline unit and integration tests (no datasets or camera needed).
 # Treats ResourceWarning and FutureWarning as errors to catch unclosed resources
 # and deprecated APIs such as SVC(probability=True).
 test:
 	"$(PYTHON)" -W error::ResourceWarning -W error::FutureWarning -m unittest discover -s tests -v
 
 # Exercises the worker API, camera/clip pipelines, stale-frame protection,
-# WebSocket/MJPEG streams, trained scoring, and real H.264 playback/cleanup.
+# WebSocket/MJPEG streams, pulse modulation, trained scoring, and real H.264 cleanup.
 test-ui:
 	"$(PYTHON)" -W error -m unittest tests.test_ui -v
 

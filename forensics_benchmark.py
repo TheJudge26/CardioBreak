@@ -1549,7 +1549,12 @@ def generate_benchmark_plots(
         aucs = [clean_ci["point_estimate"]]
         err_l = [clean_ci["point_estimate"] - clean_ci["ci_low"]]
         err_h = [clean_ci["ci_high"] - clean_ci["point_estimate"]]
-        for v_key, label in (("variant_a", "Var A (Sine)"), ("variant_b", "Var B (HRV)"), ("variant_c", "Var C (Jitter)")):
+        for v_key, label in (
+            ("variant_a", "Var A (Sine)"),
+            ("variant_b", "Var B (HRV)"),
+            ("variant_c", "Var C (Jitter)"),
+            ("variant_d", "Var D (Arterial harmonic)"),
+        ):
             if v_key in m3_boot:
                 c = m3_boot[v_key]["attacked_roc_auc_ci"]
                 names.append(label)
@@ -1558,7 +1563,7 @@ def generate_benchmark_plots(
                 err_h.append(c["ci_high"] - c["point_estimate"])
 
         fig, ax = plt.subplots(figsize=(7.2, 4.4))
-        palette = ["#1D4ED8", "#F59E0B", "#EA580C", "#DC2626"]
+        palette = ["#1D4ED8", "#F59E0B", "#EA580C", "#DC2626", "#7C3AED"]
         ax.bar(names, aucs, yerr=[err_l, err_h], capsize=5, color=palette[: len(names)], alpha=0.9)
         ax.axhline(0.65, color="#DC2626", linestyle="--", linewidth=1.2, label="M2 Gate (0.65)")
         ax.axhline(0.50, color="#64748B", linestyle=":", linewidth=1.2, label="Chance (0.50)")

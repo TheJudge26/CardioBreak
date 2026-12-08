@@ -418,11 +418,16 @@
               <button class="segment" data-variant="a" type="button" title="Variant A: rigid sine">A</button>
               <button class="segment is-active" data-variant="b" type="button" title="Variant B: HRV drift">B</button>
               <button class="segment" data-variant="c" type="button" title="Variant C: per-patch jitter">C</button>
+              <button class="segment" data-variant="d" type="button" title="Variant D: arterial harmonic notch">D</button>
             </div>
             <div class="segmented" id="amp-mode-group" role="group" aria-label="Injection amplitude">
               <button class="segment" data-amplitude="0.8" type="button" title="0.8 · Paper amplitude (PSNR ~57 dB)">0.8</button>
               <button class="segment is-active" data-amplitude="1.8" type="button" title="1.8 · Live webcam default">1.8</button>
               <button class="segment" data-amplitude="3.5" type="button" title="3.5 · Strong pulse injection">3.5</button>
+            </div>
+            <div class="segmented" id="modulation-mode-group" role="group" aria-label="Pulse modulation">
+              <button class="segment is-active" data-modulation-mode="additive" type="button" title="Apply the same pulse amplitude across skin brightness levels">Additive</button>
+              <button class="segment" data-modulation-mode="multiplicative" type="button" title="Scale the pulse with local skin brightness">Relative</button>
             </div>
             <label class="bpm-slider-wrap" id="live-bpm-wrap" title="Target synthetic heart rate">
               <span><strong id="target-bpm-value">105</strong> BPM</span>

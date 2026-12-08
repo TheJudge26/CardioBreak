@@ -89,6 +89,17 @@ REPORT_METRICS: dict[str, Any] = {
                 "drop": 0.0815,
                 "psnr": 54.35,
             },
+            "d": {
+                "key": "variant_d",
+                "label": "D · Arterial harmonic",
+                "mechanism": "dicrotic-notch second harmonic with respiratory modulation",
+                "bypass": None,
+                "bypass_ci": None,
+                "auc": None,
+                "auc_ci": None,
+                "drop": None,
+                "psnr": None,
+            },
         },
     },
     "m4": {
@@ -245,6 +256,7 @@ def _merge_m3(metrics: dict[str, Any], attack: dict[str, Any], benchmark: dict[s
         ("a", "variant_a", "A · Sine", "uniform rigid sinusoid"),
         ("b", "variant_b", "B · HRV", "continuous-phase HRV drift"),
         ("c", "variant_c", "C · Jitter", "per-patch phase & amplitude jitter"),
+        ("d", "variant_d", "D · Arterial harmonic", "dicrotic-notch harmonic + respiratory modulation"),
     ):
         item = variants_in.get(key)
         if not isinstance(item, dict):

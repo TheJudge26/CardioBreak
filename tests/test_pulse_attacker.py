@@ -29,14 +29,18 @@ from tests.test_deepfake_detector import _synthesize_roi_pulse_video, build_mock
 from pulse_attacker import (
     SKIN_ROI_PATCHES,
     _extract_rois_from_video_with_coords,
+    _generate_variant_waveforms,
     apply_tpdf_dithering,
     build_feathered_skin_alpha_maps,
+    benchmark_modulation_modes,
     generate_variant_a,
     generate_variant_b,
     generate_variant_c,
+    generate_variant_d,
     inject_pulse_into_video,
     inject_variants_into_video,
     run_pulse_attack,
+    scale_pulse_delta,
 )
 
 
@@ -71,22 +75,28 @@ class TestTpdfDitheringAndVariants(unittest.TestCase):
         with self.assertRaises(ValueError):
             apply_tpdf_dithering(np.array([1.0, np.nan]))
 
-    def test_variant_a_b_c_properties_and_validation(self):
+    def test_variant_a_b_c_d_properties_and_validation(self):
         fs = 30.0
         dur = 15.0
 
         sig_a = generate_variant_a(dur, fs=fs, bpm=72.0, amplitude=1.2)
         sig_b = generate_variant_b(dur, fs=fs, bpm=72.0, amplitude=1.2, seed=42)
         sigs_c = generate_variant_c(dur, roi_names=SKIN_ROI_PATCHES, fs=fs, bpm=72.0, amplitude=1.2, seed=42)
+        sig_d = generate_variant_d(dur, fs=fs, bpm=72.0, amplitude=1.2, seed=42)
 
         self.assertEqual(len(sig_a), int(round(dur * fs)))
         self.assertEqual(len(sig_b), len(sig_a))
+        self.assertEqual(len(sig_d), len(sig_a))
+        self.assertTrue(np.all(np.isfinite(sig_d)))
+        self.assertLessEqual(float(np.max(np.abs(sig_d))), 1.2 + 1e-12)
         self.assertEqual(set(sigs_c), set(SKIN_ROI_PATCHES))
 
         bpm_a = estimate_bpm_fft(filter_rppg(sig_a, fs=fs), fs=fs)
         bpm_b = estimate_bpm_fft(filter_rppg(sig_b, fs=fs), fs=fs)
         self.assertLess(abs(bpm_a - 72.0), 2.5)
         self.assertLess(abs(bpm_b - 72.0), 8.0)
+        bpm_d = estimate_bpm_fft(filter_rppg(sig_d, fs=fs), fs=fs)
+        self.assertLess(abs(bpm_d - 72.0), 8.0)
 
         # Variant C must produce distinct per-patch amplitude/phase signals
         self.assertFalse(np.allclose(sigs_c["forehead"], sigs_c["left_cheek"]))
@@ -95,6 +105,142 @@ class TestTpdfDitheringAndVariants(unittest.TestCase):
             generate_variant_a(10.0, fs=30.0, bpm=20.0)
         with self.assertRaises(ValueError):
             generate_variant_b(-1.0, fs=30.0, bpm=72.0)
+
+    def test_variant_d_has_dicrotic_second_harmonic_and_respiratory_sidebands(self):
+        fs = 60.0
+        bpm = 72.0
+        duration = 40.0
+        signal_d = generate_variant_d(
+            duration, fs=fs, bpm=bpm, amplitude=1.0, hrv_std_hz=0.0, seed=17
+        )
+        signal_a = generate_variant_a(duration, fs=fs, bpm=bpm, amplitude=1.0)
+        power_d = np.abs(np.fft.rfft(signal_d - np.mean(signal_d))) ** 2
+        power_a = np.abs(np.fft.rfft(signal_a - np.mean(signal_a))) ** 2
+
+        def at(freq, power):
+            return float(power[int(round(freq * duration))])
+
+        fundamental = at(bpm / 60.0, power_d)
+        harmonic = at(2.0 * bpm / 60.0, power_d)
+        lower_sideband = at(bpm / 60.0 - 0.25, power_d)
+        upper_sideband = at(bpm / 60.0 + 0.25, power_d)
+        self.assertAlmostEqual(harmonic / fundamental, 0.25 ** 2, places=10)
+        self.assertAlmostEqual(lower_sideband / fundamental, (0.12 / 2) ** 2, places=10)
+        self.assertAlmostEqual(upper_sideband / fundamental, (0.12 / 2) ** 2, places=10)
+        self.assertLess(at(2.0 * bpm / 60.0, power_a), 1e-8 * at(bpm / 60.0, power_a))
+
+    def test_variant_d_is_wired_into_offline_waveform_dispatch(self):
+        waveforms = _generate_variant_waveforms(
+            "variant_d", duration_sec=4.0, fps=30.0, bpm=75.0, amplitude=0.8, seed=9
+        )
+        self.assertEqual(set(waveforms), {"scalar"})
+        self.assertEqual(waveforms["scalar"].shape, (120,))
+        self.assertTrue(np.all(np.isfinite(waveforms["scalar"])))
+        self.assertAlmostEqual(float(np.max(np.abs(waveforms["scalar"]))), 0.8)
+        np.testing.assert_array_equal(
+            waveforms["scalar"],
+            _generate_variant_waveforms("d", 4.0, 30.0, 75.0, 0.8, 9)["scalar"],
+        )
+        self.assertFalse(np.allclose(waveforms["scalar"], generate_variant_d(4.0, seed=10)))
+        np.testing.assert_array_equal(generate_variant_d(4.0, amplitude=0.0), np.zeros(120))
+        self.assertEqual(generate_variant_d(0.01).shape, (1,))
+        for option, value in (
+            ("duration_sec", 0), ("fs", 0), ("bpm", 20), ("amplitude", -1),
+            ("phase", np.nan), ("hrv_std_hz", -0.1), ("hrv_std_hz", np.nan),
+        ):
+            with self.subTest(option=option, value=value), self.assertRaises(ValueError):
+                generate_variant_d(**{"duration_sec": 4.0, option: value})
+
+    def test_variant_d_hrv_is_seeded_and_preserves_fundamental_and_harmonic_bands(self):
+        fs = 60.0
+        wave = generate_variant_d(40.0, fs=fs, bpm=72.0, amplitude=1.2, seed=7)
+        np.testing.assert_array_equal(
+            wave, generate_variant_d(40.0, fs=fs, bpm=72.0, amplitude=1.2, seed=7)
+        )
+        other = generate_variant_d(40.0, fs=fs, bpm=72.0, amplitude=1.2, seed=8)
+        rigid = generate_variant_d(40.0, fs=fs, bpm=72.0, amplitude=1.2, hrv_std_hz=0.0, seed=7)
+        self.assertLess(float(np.corrcoef(wave, other)[0, 1]), 0.95)
+        self.assertLess(float(np.corrcoef(wave, rigid)[0, 1]), 0.95)
+        self.assertAlmostEqual(float(np.max(np.abs(wave))), 1.2)
+        self.assertAlmostEqual(estimate_bpm_fft(filter_rppg(wave, fs=fs), fs=fs), 72.0, delta=8.0)
+        freq = np.fft.rfftfreq(len(wave), d=1.0 / fs)
+        power = np.abs(np.fft.rfft(wave - np.mean(wave))) ** 2
+        fundamental = float(power[(freq > 0.9) & (freq < 1.5)].sum())
+        harmonic = float(power[(freq > 2.0) & (freq < 2.8)].sum())
+        self.assertGreater(harmonic / fundamental, 0.02)
+        self.assertLess(harmonic / fundamental, 0.15)
+
+
+class TestPulseModulation(unittest.TestCase):
+
+    def test_relative_contrast_is_constant_between_clamps_and_additive_stays_unchanged(self):
+        pixels = np.array([[0., 32., 64.], [96., 128., 192.], [230.4, 250., 255.]])
+        delta = np.broadcast_to([0.3, 1.0, 0.3], pixels.shape).copy()
+        original = pixels.copy()
+        np.testing.assert_array_equal(scale_pulse_delta(delta, pixels), delta)
+        relative = scale_pulse_delta(delta, pixels, "multiplicative")
+        interior = (pixels >= 51.2) & (pixels <= 230.4)
+        np.testing.assert_allclose((relative / np.maximum(pixels, 1))[interior], (delta / 128)[interior])
+        self.assertAlmostEqual(relative[0, 0] / delta[0, 0], 0.4)
+        self.assertAlmostEqual(relative[2, 2] / delta[2, 2], 1.8)
+        np.testing.assert_array_equal(pixels, original)
+        with self.assertRaisesRegex(ValueError, "modulation_mode"):
+            scale_pulse_delta(delta, pixels, "unknown")
+        with patch("pulse_attacker.cv2.VideoCapture") as opening:
+            with self.assertRaisesRegex(ValueError, "modulation_mode"):
+                inject_variants_into_video("absent.avi", {"variant_a": "absent.mkv"}, modulation_mode="unknown")
+            opening.assert_not_called()
+
+    def test_multiplicative_ffv1_recovers_pulse_and_scales_shaded_skin(self):
+        landmarks = build_mock_face_landmarks()
+        fake_mp = SimpleNamespace(Image=lambda **kw: kw, ImageFormat=SimpleNamespace(SRGB=1))
+        landmarker = SimpleNamespace(
+            detect_for_video=lambda *args: SimpleNamespace(face_landmarks=[landmarks]), close=lambda: None
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source = root / "shaded.avi"
+            frame = np.full((120, 160, 3), (80, 100, 120), dtype=np.uint8)
+            frame[:, 80:] = (150, 180, 200)
+            writer = cv2.VideoWriter(str(source), cv2.VideoWriter_fourcc(*"MJPG"), 30.0, (160, 120))
+            self.assertTrue(writer.isOpened())
+            try:
+                for _ in range(240):
+                    writer.write(frame)
+            finally:
+                writer.release()
+            signals = {}
+            for mode in ("additive", "multiplicative"):
+                output = root / f"{mode}.mkv"
+                with patch.dict(sys.modules, {"mediapipe": fake_mp}), patch(
+                    "pulse_attacker.create_face_landmarker", return_value=landmarker
+                ):
+                    info = inject_pulse_into_video(
+                        str(source), str(output), variant="variant_a", bpm=75.0, amplitude=1.2,
+                        max_seconds=8.0, target_height=120, feather_sigma=1.5, modulation_mode=mode,
+                    )
+                self.assertEqual(info["modulation_mode"], mode)
+                self.assertGreater(info["mean_psnr_db"], 44.0)
+                cap = cv2.VideoCapture(str(output))
+                samples = []
+                try:
+                    while True:
+                        ok, decoded = cap.read()
+                        if not ok:
+                            break
+                        rgb = decoded[:, :, ::-1]
+                        samples.append([rgb[25:32, 65:78].mean(axis=(0, 1)), rgb[25:32, 82:95].mean(axis=(0, 1))])
+                finally:
+                    cap.release()
+                signals[mode] = np.asarray(samples)
+                self.assertEqual(len(samples), 240)
+                for side in (0, 1):
+                    pulse = extract_chrom(signals[mode][:, side], fs=30.)
+                    self.assertAlmostEqual(estimate_bpm_fft(pulse, fs=30.), 75., delta=4.)
+            wave = np.sin(2 * np.pi * 1.25 * np.arange(240) / 30.)
+            for side, intensity in ((0, 100.), (1, 180.)):
+                gains = {mode: np.dot(values[:, side, 1] - values[:, side, 1].mean(), wave) for mode, values in signals.items()}
+                self.assertAlmostEqual(gains["multiplicative"] / gains["additive"], intensity / 128., delta=0.15)
 
 
 class TestSkinAlphaMatteAndLosslessExport(unittest.TestCase):
@@ -121,6 +267,55 @@ class TestSkinAlphaMatteAndLosslessExport(unittest.TestCase):
 
         patch_sum = sum(maps[p] for p in SKIN_ROI_PATCHES)
         np.testing.assert_allclose(patch_sum, skin, atol=1e-4)
+
+    def test_variant_d_survives_ffv1_in_both_modulation_modes(self):
+        landmarks = build_mock_face_landmarks()
+        fake_mp = SimpleNamespace(Image=lambda **kw: kw, ImageFormat=SimpleNamespace(SRGB=1))
+        landmarker = SimpleNamespace(
+            detect_for_video=lambda *args: SimpleNamespace(face_landmarks=[landmarks]), close=lambda: None
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source = root / "face.avi"
+            writer = cv2.VideoWriter(str(source), cv2.VideoWriter_fourcc(*"MJPG"), 30.0, (160, 120))
+            self.assertTrue(writer.isOpened())
+            try:
+                for _ in range(240):
+                    writer.write(np.full((120, 160, 3), (112, 128, 155), dtype=np.uint8))
+            finally:
+                writer.release()
+            waveform = generate_variant_d(8.0, fs=30.0, bpm=75.0, amplitude=1.2, seed=12)
+            for mode in ("additive", "multiplicative"):
+                with self.subTest(mode=mode):
+                    output = root / f"variant_d_{mode}.mkv"
+                    with patch.dict(sys.modules, {"mediapipe": fake_mp}), patch(
+                        "pulse_attacker.create_face_landmarker", return_value=landmarker
+                    ):
+                        info = inject_pulse_into_video(
+                            str(source), str(output), variant="variant_d", bpm=75.0,
+                            amplitude=1.2, max_seconds=8.0, target_height=120,
+                            feather_sigma=1.5, seed=12, modulation_mode=mode,
+                        )
+                    self.assertEqual(info["variant"], "variant_d")
+                    self.assertEqual(info["modulation_mode"], mode)
+                    self.assertGreater(info["mean_psnr_db"], 44.0)
+                    cap = cv2.VideoCapture(str(output))
+                    samples = []
+                    try:
+                        self.assertTrue(cap.isOpened())
+                        while True:
+                            ok, frame = cap.read()
+                            if not ok:
+                                break
+                            samples.append(frame[25:32, 65:95, ::-1].mean(axis=(0, 1)))
+                    finally:
+                        cap.release()
+                    self.assertEqual(len(samples), 240)
+                    means = np.asarray(samples)
+                    self.assertGreater(float(np.corrcoef(means[:, 1], waveform)[0, 1]), 0.98)
+                    self.assertAlmostEqual(
+                        estimate_bpm_fft(extract_chrom(means, fs=30.0), fs=30.0), 75.0, delta=8.0
+                    )
 
     def test_ffv1_and_png_lossless_injection_on_synthetic_video(self):
         landmarks_frame = build_mock_face_landmarks()
@@ -331,8 +526,150 @@ class TestSkinAlphaMatteAndLosslessExport(unittest.TestCase):
                     equal_nan=True,
                 )
 
+    def test_resumed_variant_d_matches_fresh_multivariant_pixels(self):
+        landmarks = build_mock_face_landmarks()
+        fake_mp = SimpleNamespace(Image=lambda **kw: kw, ImageFormat=SimpleNamespace(SRGB=1))
+        landmarker = SimpleNamespace(
+            detect_for_video=lambda *args: SimpleNamespace(face_landmarks=[landmarks]), close=lambda: None
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source = root / "face.avi"
+            writer = cv2.VideoWriter(str(source), cv2.VideoWriter_fourcc(*"MJPG"), 30.0, (160, 120))
+            self.assertTrue(writer.isOpened())
+            try:
+                for _ in range(30):
+                    writer.write(np.full((120, 160, 3), (112, 128, 155), dtype=np.uint8))
+            finally:
+                writer.release()
+            options = dict(max_seconds=1.0, target_height=120, export_format="png_sequence", seed=142)
+            with patch.dict(sys.modules, {"mediapipe": fake_mp}), patch(
+                "pulse_attacker.create_face_landmarker", return_value=landmarker
+            ):
+                inject_variants_into_video(
+                    str(source), {"variant_a": str(root / "a"), "variant_d": str(root / "fresh")},
+                    **options,
+                )
+                inject_variants_into_video(
+                    str(source), {"variant_d": str(root / "resumed")},
+                    variant_seeds={"variant_d": 143}, **options,
+                )
+            fresh = sorted((root / "fresh").glob("*.png"))
+            resumed = sorted((root / "resumed").glob("*.png"))
+            self.assertEqual(len(fresh), 30)
+            self.assertEqual(len(resumed), len(fresh))
+            for first, second in zip(fresh, resumed):
+                np.testing.assert_array_equal(cv2.imread(str(first)), cv2.imread(str(second)))
+
 
 class TestPulseAttackEvaluationPipeline(unittest.TestCase):
+
+    @staticmethod
+    def _bundle():
+        clean = [
+            {"video_id": "real1", "true_label": 0, "mean_prob": 0.1},
+            {"video_id": "real2", "true_label": 0, "mean_prob": 0.2},
+            {"video_id": "fake1", "true_label": 1, "mean_prob": 0.9},
+            {"video_id": "fake2", "true_label": 1, "mean_prob": 0.8},
+        ]
+        return {
+            "clean_video_predictions": clean, "clean_tp_fakes": clean[2:],
+            "fold_models": [object()], "video_to_fold": {"fake1": 0, "fake2": 0},
+            "video_meta": {vid: {"video_path": vid + ".mp4"} for vid in ("fake1", "fake2")},
+        }
+
+    @staticmethod
+    def _inject_stub(video, outputs, **kwargs):
+        result = {}
+        for variant, name in outputs.items():
+            output = Path(name)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(b"ffv1-mock")
+            result[variant] = {"mean_psnr_db": 51. if kwargs["modulation_mode"] == "multiplicative" else 50.}
+        return result
+
+    def test_resume_does_not_mix_modulation_modes_and_preserves_legacy_additive_results(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            results = root / "results.json"
+            options = dict(
+                results_path=str(results), injected_output_dir=str(root / "outputs"),
+                attack_cache_dir=str(root / "cache"), variants=("variant_a",), max_clips=1,
+            )
+            score = {"mean_prob": .3, "bypassed": True}
+            with patch("pulse_attacker._fit_frozen_detector_folds", return_value=self._bundle()), patch(
+                "pulse_attacker.inject_variants_into_video", side_effect=self._inject_stub
+            ) as injecting, patch("pulse_attacker._score_attacked_video_oof", return_value=score) as scoring, redirect_stdout(io.StringIO()):
+                run_pulse_attack(**options)
+                legacy = json.loads(results.read_text())
+                legacy.pop("modulation_mode")
+                results.write_text(json.dumps(legacy))
+                run_pulse_attack(**options)
+                self.assertEqual(injecting.call_count, 1)
+                summary = run_pulse_attack(**options, modulation_mode="multiplicative")
+                self.assertEqual(injecting.call_count, 2)
+                self.assertEqual(summary["modulation_mode"], "multiplicative")
+                self.assertIn("multiplicative", Path(next(iter(injecting.call_args.args[1].values()))).parts)
+                self.assertEqual(Path(scoring.call_args.kwargs["cache_dir"]), root / "cache" / "multiplicative")
+                json.dumps(summary, allow_nan=False)
+
+    def test_modulation_benchmark_freezes_once_and_uses_paired_successful_clips(self):
+        bundle = self._bundle()
+        def score(path, **kwargs):
+            self.assertIs(kwargs["fold_model"], bundle["fold_models"][0])
+            relative = "multiplicative" in Path(path).parts
+            if relative and "fake2" in Path(path).name:
+                raise RuntimeError("synthetic extraction failure")
+            prob = .15 if relative else (.6 if "fake1" in Path(path).name else .1)
+            return {"mean_prob": prob, "bypassed": prob < .5}
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            with patch("pulse_attacker._fit_frozen_detector_folds", return_value=bundle) as fitting, patch(
+                "pulse_attacker.inject_variants_into_video", side_effect=self._inject_stub
+            ) as injecting, patch("pulse_attacker._score_attacked_video_oof", side_effect=score), redirect_stdout(io.StringIO()):
+                result = benchmark_modulation_modes(
+                    "dfd", output_dir=str(root / "outputs"), attack_cache_dir=str(root / "cache"),
+                    results_path=str(root / "comparison.json"), variants=("variant_a",), max_clips=2,
+                )
+            fitting.assert_called_once()
+            seeds = [call.kwargs["seed"] for call in injecting.call_args_list]
+            self.assertEqual(seeds[:2], seeds[2:])
+            paired = result["comparison"]["variant_a"]
+            self.assertEqual(paired["num_paired"], 1)
+            self.assertEqual(paired["video_ids"], ["fake1"])
+            self.assertEqual(paired["multiplicative_minus_additive"]["bypass_rate"], 1.)
+            self.assertAlmostEqual(paired["multiplicative_minus_additive"]["auc_drop"], .25)
+            self.assertEqual(paired["multiplicative_minus_additive"]["mean_psnr_db"], 1.)
+            self.assertEqual(result["runs"]["multiplicative"]["variants"]["variant_a"]["num_skipped"], 1)
+            self.assertEqual(len(list(root.glob("comparison*.json"))), 3)
+            self.assertEqual(list((root / "outputs").rglob("*.mkv")), [])
+            json.dumps(result, allow_nan=False)
+
+    def test_default_attack_adds_variant_d_to_legacy_results_with_original_seed(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            options = dict(
+                results_path=str(root / "results.json"), injected_output_dir=str(root / "outputs"),
+                attack_cache_dir=str(root / "cache"), max_clips=1,
+            )
+            with patch("pulse_attacker._fit_frozen_detector_folds", return_value=self._bundle()), patch(
+                "pulse_attacker.inject_variants_into_video", side_effect=self._inject_stub
+            ) as injecting, patch(
+                "pulse_attacker._score_attacked_video_oof", return_value={"mean_prob": .3, "bypassed": True}
+            ), redirect_stdout(io.StringIO()):
+                run_pulse_attack(**options, variants=("variant_a", "variant_b", "variant_c"))
+                resumed = run_pulse_attack(**options)
+                self.assertEqual(set(injecting.call_args.args[1]), {"variant_d"})
+                resumed_seed = injecting.call_args.kwargs["variant_seeds"]["variant_d"]
+                fresh = run_pulse_attack(**options, resume=False)
+                fresh_seed = injecting.call_args.kwargs["variant_seeds"]["variant_d"]
+            self.assertEqual(injecting.call_count, 3)
+            self.assertEqual(resumed_seed, fresh_seed)
+            self.assertEqual(fresh_seed, 145)
+            self.assertEqual(resumed, fresh)
+            self.assertEqual(set(fresh["variants"]), {"variant_a", "variant_b", "variant_c", "variant_d"})
+            self.assertEqual(fresh["variants"]["variant_d"]["num_attacked"], 1)
+            json.dumps(fresh, allow_nan=False)
 
     def test_run_pulse_attack_quantifies_bypass_and_auc_drop(self):
         with tempfile.TemporaryDirectory() as tmpdir:

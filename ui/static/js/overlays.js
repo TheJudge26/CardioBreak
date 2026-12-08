@@ -126,6 +126,7 @@ export function updateControlButtons() {
   const inUploadedAttack = mode === "uploaded_attack";
   els.leftModeGroup.hidden = inClipCompare || inUploadedAttack;
   els.ampModeGroup.hidden = inClipCompare;
+  els.modulationModeGroup.hidden = inClipCompare;
   els.liveBpmWrap.hidden = inClipCompare;
   els.viewModeGroup.hidden = inClipCompare;
   els.replayAttack.hidden = !inClipCompare || detectorConfig.scoring_mode === "trained_dfd";
@@ -136,6 +137,9 @@ export function updateControlButtons() {
   });
   $$(".segment[data-amplitude]").forEach((btn) => {
     btn.classList.toggle("is-active", Math.abs(Number(btn.dataset.amplitude) - state.amplitude) < 0.05);
+  });
+  $$(".segment[data-modulation-mode]").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.dataset.modulationMode === state.modulationMode);
   });
   $$(".segment[data-view-mode]").forEach((btn) => {
     btn.classList.toggle("is-active", btn.dataset.viewMode === state.viewMode);
