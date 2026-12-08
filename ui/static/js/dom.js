@@ -117,6 +117,7 @@ export function cacheElements() {
   els.viewModeGroup = $("#view-mode-group");
   els.ampModeGroup = $("#amp-mode-group");
   els.targetBpmSlider = $("#target-bpm-slider");
+  els.modulationModeGroup = $("#modulation-mode-group");
   els.targetBpmValue = $("#target-bpm-value");
   els.liveBpmWrap = $("#live-bpm-wrap");
   els.stressLeftTag = $("#stress-left-tag");

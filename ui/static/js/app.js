@@ -140,6 +140,7 @@ function bindEvents() {
   bindSegment("data-left-mode", "leftMode", setLeftMode);
   bindSegment("data-view-mode", "viewMode", setViewMode);
   bindSegment("data-amplitude", "amplitude", (val) => setAmplitude(Number(val)));
+  bindSegment("data-modulation-mode", "modulationMode", setModulationMode);
   bindSegment("data-act4-view", "act4View", setAct4View);
   bindSegment("data-stress-input", "stressInput", setStressInput);
   bindSegment("data-stress-preset", "stressPreset", setStressPreset);
@@ -574,6 +575,13 @@ async function setAmplitude(amplitude) {
   await pushAttackConfig();
 }
 
+async function setModulationMode(mode) {
+  if (mode === state.modulationMode) return;
+  state.modulationMode = mode;
+  updateControlButtons();
+  await pushAttackConfig();
+}
+
 async function setViewMode(viewMode) {
   if (viewMode === state.viewMode) return;
   state.viewMode = viewMode;
@@ -593,13 +601,14 @@ async function pushAttackConfig(quiet = false) {
       variant: state.variant,
       target_bpm: state.targetBpm,
       amplitude: state.amplitude,
+      modulation_mode: state.modulationMode,
       left_mode: state.leftMode,
       view_mode: state.viewMode,
     });
     renderServerState(server);
     if (!quiet) {
       toast(
-        `Variant ${state.variant.toUpperCase()} · amp ${state.amplitude} · ${state.targetBpm} BPM`,
+        `Variant ${state.variant.toUpperCase()} · ${state.modulationMode === "multiplicative" ? "Relative" : "Additive"} · amp ${state.amplitude} · ${state.targetBpm} BPM`,
         "info",
       );
     }
@@ -753,7 +762,7 @@ async function loadCompareSource(variant, options = {}) {
       state.pairId = pair.id;
       chosen = pair.attacked?.[state.variant]?.exists
         ? state.variant
-        : ["b", "a", "c"].find((item) => pair.attacked?.[item]?.exists);
+        : ["b", "a", "c", "d"].find((item) => pair.attacked?.[item]?.exists);
       syncPairSelects();
     }
   }
@@ -969,6 +978,7 @@ function renderServerState(server) {
   }
   if (server.attack_config) {
     if (server.attack_config.variant) state.variant = server.attack_config.variant;
+    if (server.attack_config.modulation_mode) state.modulationMode = server.attack_config.modulation_mode;
     if (server.attack_config.left_mode) state.leftMode = server.attack_config.left_mode;
     if (server.attack_config.view_mode) state.viewMode = server.attack_config.view_mode;
     if (server.attack_config.amplitude != null) {

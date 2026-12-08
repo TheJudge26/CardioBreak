@@ -703,6 +703,7 @@ class PreviewWorker:
         visual_boost: float | None = None,
         left_mode: str | None = None,
         view_mode: str | None = None,
+        modulation_mode: str | None = None,
     ) -> dict[str, Any]:
         """Update real-time Act 3 synthetic pulse injector and view settings."""
         if left_mode is not None and left_mode not in ("simulated_fake", "original"):
@@ -719,13 +720,14 @@ class PreviewWorker:
                     target_bpm=target_bpm,
                     amplitude=amplitude,
                     visual_boost=visual_boost,
+                    modulation_mode=modulation_mode,
                 )
                 if left_mode is not None:
                     self._left_mode = left_mode
                 if view_mode is not None:
                     self._view_mode = view_mode
 
-                if self._left_mode != prev_left_mode:
+                if self._left_mode != prev_left_mode or cfg["modulation_mode"] != prev_cfg["modulation_mode"]:
                     self._deepfake_sim.reset()
                     self._reset_live_analysis_state(reset_left=True, reset_injector=True)
                     self._last_psnr_db = None
@@ -735,6 +737,17 @@ class PreviewWorker:
                     or cfg["amplitude"] != prev_cfg["amplitude"]
                 ):
                     self._reset_live_analysis_state(reset_left=False, reset_injector=True)
+                if cfg["modulation_mode"] != prev_cfg["modulation_mode"]:
+                    self._source_gen += 1
+                    self._last_psnr_db = None
+                    self._last_stress_psnr_db = None
+                    self._scorecard.clear()
+                    self._state["live_attack"] = build_attack_payload(self._attack_config_dict(), active=False)
+                    self._state["live_stress"] = build_stress_payload(self._stress_config_dict(), active=False)
+                    self._state["detector_features"] = None
+                    self._state["detector_score"] = None
+                    self._state["detector_verdict"] = None
+                    self._state["session_log"] = self._scorecard.snapshot()
 
                 full_cfg = self._attack_config_dict()
                 self._state["attack_config"] = full_cfg
@@ -757,7 +770,8 @@ class PreviewWorker:
                 self._left_mode = "simulated_fake"
                 self._view_mode = "split"
                 self._live_injector.configure(
-                    variant="b", target_bpm=105.0, amplitude=1.8, visual_boost=1.0
+                    variant="b", target_bpm=105.0, amplitude=1.8, visual_boost=1.0,
+                    modulation_mode="additive",
                 )
                 self._live_injector.reset()
                 self._deepfake_sim.reset()
@@ -802,7 +816,7 @@ class PreviewWorker:
                     cam_src = normalized.get("camera_source") or self._camera_source or "browser"
                     normalized["camera_source"] = cam_src
                     self._camera_source = cam_src
-                    if mode == "live_attack" and normalized.get("variant") in ("a", "b", "c"):
+                    if mode == "live_attack" and normalized.get("variant") in ("a", "b", "c", "d"):
                         self._live_injector.configure(variant=normalized["variant"])
                     if mode != "camera" and self._simulate_deepfake:
                         self._simulate_deepfake = False

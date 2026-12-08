@@ -42,7 +42,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--injected", default=None, help="Injected attack samples folder")
     parser.add_argument("--assets", default=str(config.ASSETS_DIR), help="Output demo_assets folder")
     parser.add_argument("--max-pairs", type=int, default=2, help="Number of demo pairs to copy")
-    parser.add_argument("--variant", default="b", choices=["a", "b", "c"], help="Preferred attack variant")
+    parser.add_argument("--variant", default="b", choices=["a", "b", "c", "d"], help="Preferred attack variant")
     parser.add_argument("--m2", default=None, help="Explicit m2/detector results JSON")
     parser.add_argument("--m3", default=None, help="Explicit m3/attack results JSON")
     parser.add_argument("--m4", default=None, help="Explicit m4/benchmark results JSON")
@@ -252,7 +252,7 @@ def _figure_entries(drive: Path, assets_dir: Path, no_copy: bool) -> list[dict[s
 
 
 def _variant_sort_key(variant: str, preferred: str) -> tuple[int, str]:
-    order = [preferred] + [item for item in ("b", "a", "c") if item != preferred]
+    order = [preferred] + [item for item in ("b", "a", "c", "d") if item != preferred]
     try:
         return (order.index(variant), variant)
     except ValueError:
@@ -282,7 +282,7 @@ def _build_pairs(
         return []
 
     grouped: dict[str, dict[str, Any]] = {}
-    for variant in ("a", "b", "c"):
+    for variant in ("a", "b", "c", "d"):
         payload = variants.get(f"variant_{variant}")
         if not isinstance(payload, dict):
             continue

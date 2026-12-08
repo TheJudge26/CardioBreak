@@ -18,7 +18,7 @@ from . import config
 from .metrics import load_metrics, report_metrics, result_cards
 
 SCHEMA_VERSION = 1
-VARIANTS = ("a", "b", "c")
+VARIANTS = ("a", "b", "c", "d")
 
 
 def _deep_update(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:

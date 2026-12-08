@@ -6,7 +6,9 @@ Implements:
   * Variant A: Rigid Sine (constant BPM)
   * Variant B: HRV-Modulated drift (continuous phase integration)
   * Variant C: Per-patch phase and amplitude jitter across facial skin ROIs
+  * Variant D: HRV-modulated arterial waveform with a dicrotic harmonic notch
 - Feathered facial skin alpha matte compositing (excluding eyes, eyebrows, mouth)
+- Additive or intensity-scaled multiplicative pulse modulation
 - Lossless FFV1 (rgb24) or PNG sequence export without H.264/yuv420p confounds
 - Out-of-fold deepfake detector attack bypass evaluation and AUC collapse reporting
 """
@@ -17,6 +19,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+from typing import Literal
 
 import cv2
 import imageio_ffmpeg
@@ -70,10 +73,33 @@ OUTER_LIPS_CONTOUR = (
 
 DEFAULT_HEMOGLOBIN_WEIGHTS = (0.3, 1.0, 0.3)  # RGB optical absorption weighting
 SKIN_ROI_PATCHES = ("forehead", "left_cheek", "right_cheek", "skin_rest")
+ModulationMode = Literal["additive", "multiplicative"]
+
+
+def validate_modulation_mode(mode: str) -> None:
+    if mode not in ("additive", "multiplicative"):
+        raise ValueError(f"Unsupported modulation_mode: {mode} (expected additive or multiplicative)")
+
+
+def scale_pulse_delta(
+    delta: np.ndarray,
+    pixels: np.ndarray,
+    modulation_mode: ModulationMode = "additive",
+) -> np.ndarray:
+    """Scale pulse deltas by per-channel intensity for approximately constant delta-I/I.
+
+    Inputs must use the same channel order. The intensity gain is clamped to
+    [0.4, 1.8] around the 8-bit reference 128; additive deltas pass through.
+    Apply before dithering/clipping, using the unmodified source pixels.
+    """
+    validate_modulation_mode(modulation_mode)
+    if modulation_mode == "additive":
+        return delta
+    return delta * np.clip(np.asarray(pixels, dtype=np.float64) / 128.0, 0.4, 1.8)
 
 
 # ============================================================
-# TPDF DITHERING & SYNTHETIC PULSE GENERATORS (VARIANTS A/B/C)
+# TPDF DITHERING & SYNTHETIC PULSE GENERATORS (VARIANTS A/B/C/D)
 # ============================================================
 
 
@@ -164,6 +190,82 @@ def generate_variant_b(
         duration_sec, fs, bpm, phase=phase, hrv_std_hz=hrv_std_hz, seed=seed
     )
     return amplitude * np.sin(inst_phase)
+
+
+# Variant D deliberately keeps these parameters explicit: they are part of the
+# attack definition and make the waveform reproducible for offline and live
+# presenters.  The triangle-inequality carrier bound of 1 + 0.25 bounds
+# sin(phi) + 0.25*sin(2*phi - 0.6); multiplying by 1.12 also bounds the
+# respiratory envelope used by the causal live injector.
+VARIANT_D_HARMONIC_RATIO = 0.25
+VARIANT_D_HARMONIC_PHASE = -0.6
+VARIANT_D_RESPIRATORY_HZ = 0.25
+VARIANT_D_RESPIRATORY_DEPTH = 0.12
+VARIANT_D_CARRIER_BOUND = 1.0 + VARIANT_D_HARMONIC_RATIO
+
+
+def variant_d_sample(
+    phase: np.ndarray | float,
+    timestamp_sec: np.ndarray | float,
+    amplitude: float = 1.0,
+    respiratory_phase: float = 0.0,
+) -> np.ndarray:
+    """Evaluate one or more causal Variant D samples from an HRV phase.
+
+    This helper is shared by the offline generator and ``LivePulseInjector``.
+    Live injection cannot see the future samples needed for an exact
+    whole-window normalization, so it uses the conservative parameter bound;
+    the offline generator normalizes its complete requested window exactly.
+    """
+    carrier = np.sin(phase) + VARIANT_D_HARMONIC_RATIO * np.sin(
+        2.0 * np.asarray(phase, dtype=np.float64) + VARIANT_D_HARMONIC_PHASE
+    )
+    respiratory = 1.0 + VARIANT_D_RESPIRATORY_DEPTH * np.sin(
+        2.0 * np.pi * VARIANT_D_RESPIRATORY_HZ * np.asarray(timestamp_sec, dtype=np.float64)
+        + float(respiratory_phase)
+    )
+    return (
+        float(amplitude) * carrier * respiratory
+        / (VARIANT_D_CARRIER_BOUND * (1.0 + VARIANT_D_RESPIRATORY_DEPTH))
+    )
+
+
+def generate_variant_d(
+    duration_sec: float,
+    fs: float = 30.0,
+    bpm: float = 75.0,
+    amplitude: float = 1.0,
+    phase: float = 0.0,
+    hrv_std_hz: float = 0.06,
+    seed: int = 42,
+) -> np.ndarray:
+    """Variant D: HRV pulse with a second-harmonic dicrotic notch.
+
+    The arterial carrier is ``sin(phi) + 0.25*sin(2*phi - 0.6)``.  A slow
+    0.25 Hz respiratory envelope varies its amplitude by +/-12%; the complete
+    generated window is then normalized so its largest absolute sample equals
+    the requested ``amplitude``.  HRV and respiratory phase are seeded so
+    repeated attacks remain exactly reproducible.
+    """
+    _validate_pulse_params(duration_sec, fs, bpm, amplitude)
+    if not np.isfinite(phase):
+        raise ValueError("phase must be finite")
+    if not np.isfinite(hrv_std_hz) or hrv_std_hz < 0:
+        raise ValueError("hrv_std_hz must be non-negative and finite")
+    inst_phase = _hrv_instantaneous_phase(
+        duration_sec, fs, bpm, phase=phase, hrv_std_hz=hrv_std_hz, seed=seed
+    )
+    n_samples = len(inst_phase)
+    t = np.arange(n_samples, dtype=np.float64) / float(fs)
+    # Keep respiratory phase on its own deterministic stream so adding Variant
+    # D does not perturb Variant C's existing per-patch random sequence.
+    respiratory_rng = np.random.default_rng(int(seed) + 104729)
+    respiratory_phase = float(respiratory_rng.uniform(0.0, 2.0 * np.pi))
+    raw = variant_d_sample(inst_phase, t, respiratory_phase=respiratory_phase)
+    peak = float(np.max(np.abs(raw))) if raw.size else 0.0
+    if peak <= 1e-12 or amplitude == 0.0:
+        return np.zeros_like(raw)
+    return float(amplitude) * raw / peak
 
 
 def generate_variant_c(
@@ -359,7 +461,7 @@ def _open_lossless_writer(
 def _generate_variant_waveforms(
     variant: str, duration_sec: float, fps: float, bpm: float, amplitude: float, seed: int
 ):
-    """Dispatch Variant A, B, or C pulse signal synthesis."""
+    """Dispatch Variant A, B, C, or D pulse signal synthesis."""
     key = variant.lower().strip()
     if key in ("a", "variant_a"):
         return {"scalar": generate_variant_a(duration_sec, fs=fps, bpm=bpm, amplitude=amplitude)}
@@ -378,6 +480,12 @@ def _generate_variant_waveforms(
             amplitude=amplitude,
             seed=seed,
         )
+    if key in ("d", "variant_d"):
+        return {
+            "scalar": generate_variant_d(
+                duration_sec, fs=fps, bpm=bpm, amplitude=amplitude, seed=seed
+            )
+        }
     raise ValueError(f"Unsupported attack variant: {variant}")
 
 
@@ -394,8 +502,16 @@ def inject_variants_into_video(
     export_format: str = "ffv1",
     seed: int = 42,
     coords_out: list[np.ndarray | None] | None = None,
+    modulation_mode: ModulationMode = "additive",
+    variant_seeds: dict[str, int] | None = None,
 ) -> dict[str, dict]:
-    """Inject one or more pulse variants in a single landmark pass and export losslessly."""
+    """Inject pulse variants in one landmark pass and export losslessly.
+
+    Optional per-variant seeds keep waveforms and dithering reproducible when a
+    resumed attack processes only a subset of the originally requested variants.
+    Unspecified seeds retain the original ordered ``seed + index`` behavior.
+    """
+    validate_modulation_mode(modulation_mode)
     import mediapipe as mp
 
     if not variant_outputs:
@@ -433,6 +549,10 @@ def inject_variants_into_video(
     est_frames = (max_frames or max(total_frames_prop, int(round(15.0 * fps)))) + buffer_extra
 
     variant_keys = list(variant_outputs)
+    seeds = {
+        v: int((variant_seeds or {}).get(v, seed + idx))
+        for idx, v in enumerate(variant_keys)
+    }
     waveforms_map = {
         v: _generate_variant_waveforms(
             v,
@@ -440,14 +560,14 @@ def inject_variants_into_video(
             fps=fps,
             bpm=bpm,
             amplitude=amplitude,
-            seed=seed + idx,
+            seed=seeds[v],
         )
-        for idx, v in enumerate(variant_keys)
+        for v in variant_keys
     }
 
     landmarker = None
     writers = {}
-    rngs = {v: np.random.default_rng(seed + idx) for idx, v in enumerate(variant_keys)}
+    rngs = {v: np.random.default_rng(seeds[v]) for v in variant_keys}
     mse_accums = {v: 0.0 for v in variant_keys}
 
     frame_index = 0
@@ -513,7 +633,8 @@ def inject_variants_into_video(
                             spatial_pulse += alpha_maps[patch_name] * float(
                                 w_dict[patch_name][frame_index]
                             )
-                    modulated = rgb_f64 + spatial_pulse[..., None] * weights_rgb
+                    delta = scale_pulse_delta(spatial_pulse[..., None] * weights_rgb, rgb_f64, modulation_mode)
+                    modulated = rgb_f64 + delta
                     out_rgb_u8 = apply_tpdf_dithering(modulated, rng=rngs[v])
                 else:
                     out_rgb_u8 = rgb_u8
@@ -572,6 +693,7 @@ def inject_variants_into_video(
             "export_format": export_format,
             "bpm": float(bpm),
             "amplitude": float(amplitude),
+            "modulation_mode": modulation_mode,
             "fps": fps,
             "num_frames": frame_index,
             "detected_frames": detected_frames,
@@ -593,6 +715,7 @@ def inject_pulse_into_video(
     rgb_weights: tuple[float, float, float] = DEFAULT_HEMOGLOBIN_WEIGHTS,
     export_format: str = "ffv1",
     seed: int = 42,
+    modulation_mode: ModulationMode = "additive",
 ) -> dict:
     """Inject synthetic pulse into a fake video and export losslessly (FFV1 rgb24 or PNG sequence)."""
     return inject_variants_into_video(
@@ -607,6 +730,7 @@ def inject_pulse_into_video(
         rgb_weights=rgb_weights,
         export_format=export_format,
         seed=seed,
+        modulation_mode=modulation_mode,
     )[variant]
 
 
@@ -863,6 +987,7 @@ def _summarize_attack_results(
     num_targeted: int,
     amplitude: float,
     require_nonempty: bool = False,
+    modulation_mode: ModulationMode = "additive",
 ) -> dict:
     """Assemble per-variant attack summary metrics."""
     variant_summaries = {}
@@ -903,6 +1028,7 @@ def _summarize_attack_results(
         "clean_video_roc_auc": clean_auc,
         "num_tp_fakes_targeted": num_targeted,
         "amplitude": float(amplitude),
+        "modulation_mode": modulation_mode,
         "variants": variant_summaries,
     }
 
@@ -926,7 +1052,7 @@ def run_pulse_attack(
     injected_output_dir: str = "data/injected_samples",
     attack_cache_dir: str = "cache/attack_roi_signals",
     results_path: str = "cache/attack_results.json",
-    variants: tuple[str, ...] = ("variant_a", "variant_b", "variant_c"),
+    variants: tuple[str, ...] = ("variant_a", "variant_b", "variant_c", "variant_d"),
     max_clips: int | None = None,
     detector_max_pairs: int | None = 80,
     detector_max_seconds: float | None = 20.0,
@@ -941,8 +1067,10 @@ def run_pulse_attack(
     purge_after_eval: bool = True,
     resume: bool = True,
     seed: int = 42,
+    modulation_mode: ModulationMode = "additive",
 ) -> dict:
-    """Inject synthetic pulses into true-positive fake videos across Variants A/B/C and quantify bypass."""
+    """Inject synthetic pulses into true-positive fake videos across Variants A-D and quantify bypass."""
+    validate_modulation_mode(modulation_mode)
     print("Running adversarial pulse injection attack...")
     detector_bundle = _fit_frozen_detector_folds(
         dataset_root=dataset_root,
@@ -957,6 +1085,41 @@ def run_pulse_attack(
         seed=seed,
     )
 
+    if modulation_mode != "additive":
+        injected_output_dir = str(Path(injected_output_dir) / modulation_mode)
+        attack_cache_dir = str(Path(attack_cache_dir) / modulation_mode)
+    return _evaluate_pulse_attack(
+        detector_bundle, model_path=model_path, injected_output_dir=injected_output_dir,
+        attack_cache_dir=attack_cache_dir, results_path=results_path, variants=variants,
+        max_clips=max_clips, attack_max_seconds=attack_max_seconds, window_sec=window_sec,
+        step_sec=step_sec, bpm=bpm, amplitude=amplitude, target_height=target_height,
+        keep_sample_videos=keep_sample_videos, purge_after_eval=purge_after_eval,
+        resume=resume, seed=seed, modulation_mode=modulation_mode,
+    )
+
+
+def _evaluate_pulse_attack(
+    detector_bundle: dict,
+    *,
+    model_path: str,
+    injected_output_dir: str,
+    attack_cache_dir: str,
+    results_path: str,
+    variants: tuple[str, ...],
+    max_clips: int | None,
+    attack_max_seconds: float,
+    window_sec: float,
+    step_sec: float,
+    bpm: float,
+    amplitude: float,
+    target_height: int | None,
+    keep_sample_videos: int,
+    purge_after_eval: bool,
+    resume: bool,
+    seed: int,
+    modulation_mode: ModulationMode,
+) -> dict:
+    """Evaluate a modulation mode against an already frozen clean OOF baseline."""
     clean_vpreds = detector_bundle["clean_video_predictions"]
     clean_auc = float(
         roc_auc_score(
@@ -972,7 +1135,7 @@ def run_pulse_attack(
 
     print(
         f"Clean Detector Video ROC-AUC={clean_auc:.4f} | Attacking {len(tp_targets)} "
-        f"true-positive fakes across {len(variants)} variants in single-pass mode..."
+        f"true-positive fakes across {len(variants)} variants ({modulation_mode})..."
     )
 
     clean_prob_by_vid = {v["video_id"]: v["mean_prob"] for v in clean_vpreds}
@@ -982,6 +1145,7 @@ def run_pulse_attack(
     skipped_by_variant = {v: [] for v in variants}
     attacked_prob_maps = {v: {} for v in variants}
     done_by_variant = {v: set() for v in variants}
+    target_ids = {target["video_id"] for target in tp_targets}
 
     if resume and res_file is not None and res_file.is_file():
         try:
@@ -989,11 +1153,14 @@ def run_pulse_attack(
             if (
                 abs(float(saved.get("clean_video_roc_auc", -1.0)) - clean_auc) < 1e-6
                 and abs(float(saved.get("amplitude", -1.0)) - float(amplitude)) < 1e-6
+                and saved.get("modulation_mode", "additive") == modulation_mode
             ):
                 for v in variants:
                     v_data = saved.get("variants", {}).get(v, {})
                     for clip_rec in v_data.get("clips", []):
                         vid_id = clip_rec["video_id"]
+                        if vid_id not in target_ids:
+                            continue
                         per_clip_by_variant[v].append(clip_rec)
                         attacked_prob_maps[v][vid_id] = float(clip_rec["attacked_prob"])
                         done_by_variant[v].add(vid_id)
@@ -1019,7 +1186,7 @@ def run_pulse_attack(
 
             safe_stem = Path(vid.replace("/", "__")).stem
             use_local_tmp = purge_after_eval and clip_num > keep_sample_videos
-            base_dir = tmp_dir if use_local_tmp else out_dir
+            base_dir = tmp_dir / modulation_mode if use_local_tmp else out_dir
             variant_paths = {
                 v: str(base_dir / v / f"{safe_stem}_{v}.mkv") for v in pending_variants
             }
@@ -1038,6 +1205,11 @@ def run_pulse_attack(
                     export_format="ffv1",
                     seed=seed + clip_num * 100,
                     coords_out=tracked_coords,
+                    modulation_mode=modulation_mode,
+                    variant_seeds={
+                        v: seed + clip_num * 100 + variants.index(v)
+                        for v in pending_variants
+                    },
                 )
             except Exception as exc:
                 for v in pending_variants:
@@ -1080,6 +1252,7 @@ def run_pulse_attack(
                         "bypassed": score_info["bypassed"],
                         "mean_psnr_db": inj_results[v]["mean_psnr_db"],
                         "bpm": clip_bpm,
+                        "modulation_mode": modulation_mode,
                     }
                 )
                 done_by_variant[v].add(vid)
@@ -1106,6 +1279,7 @@ def run_pulse_attack(
                     len(tp_targets),
                     amplitude=amplitude,
                     require_nonempty=False,
+                    modulation_mode=modulation_mode,
                 )
                 _atomic_write_json(res_file, partial)
 
@@ -1119,6 +1293,7 @@ def run_pulse_attack(
         len(tp_targets),
         amplitude=amplitude,
         require_nonempty=True,
+        modulation_mode=modulation_mode,
     )
     for v, vs in summary["variants"].items():
         print(
@@ -1132,6 +1307,98 @@ def run_pulse_attack(
         print(f"Saved attack results to {res_file}")
 
     return summary
+
+
+def benchmark_modulation_modes(
+    dataset_root: str,
+    model_path: str = "models/face_landmarker.task",
+    detector_cache_dir: str = "cache/roi_signals",
+    output_dir: str = "data/modulation_comparison",
+    attack_cache_dir: str = "cache/modulation_roi_signals",
+    results_path: str = "cache/modulation_comparison.json",
+    *,
+    variants: tuple[str, ...] = ("variant_a", "variant_b", "variant_c", "variant_d"),
+    max_clips: int = 36,
+    detector_max_pairs: int | None = 80,
+    detector_max_seconds: float = 20.0,
+    attack_max_seconds: float = 15.0,
+    window_sec: float = 10.0,
+    step_sec: float = 5.0,
+    bpm: float = 72.0,
+    amplitude: float = 0.8,
+    n_splits: int = 5,
+    target_height: int | None = 720,
+    keep_sample_videos: int = 0,
+    seed: int = 42,
+) -> dict:
+    """Compare both modes on paired clean TP fakes using the same frozen OOF models.
+
+    Each mode starts fresh with identical waveform/dither seeds. Separate output,
+    ROI cache and result paths prevent mixing modes. Paired metrics replace scores
+    only for clips successfully attacked in both modes in the full clean baseline.
+    """
+    if max_clips < 1 or not variants:
+        raise ValueError("max_clips must be positive and variants cannot be empty")
+    bundle = _fit_frozen_detector_folds(
+        dataset_root=dataset_root, model_path=model_path, cache_dir=detector_cache_dir,
+        max_pairs=detector_max_pairs, max_seconds=detector_max_seconds,
+        window_sec=window_sec, step_sec=step_sec, n_splits=n_splits,
+        target_height=target_height, seed=seed,
+    )
+    result_file = Path(results_path) if results_path else None
+    modes = ("additive", "multiplicative")
+    runs = {}
+    for mode in modes:
+        mode_result = result_file.with_name(f"{result_file.stem}_{mode}.json") if result_file else None
+        runs[mode] = _evaluate_pulse_attack(
+            bundle, model_path=model_path, injected_output_dir=str(Path(output_dir) / mode),
+            attack_cache_dir=str(Path(attack_cache_dir) / mode),
+            results_path=str(mode_result) if mode_result else "",
+            variants=variants, max_clips=max_clips, attack_max_seconds=attack_max_seconds,
+            window_sec=window_sec, step_sec=step_sec, bpm=bpm, amplitude=amplitude,
+            target_height=target_height, keep_sample_videos=keep_sample_videos,
+            purge_after_eval=True, resume=False, seed=seed, modulation_mode=mode,
+        )
+
+    clean = bundle["clean_video_predictions"]
+    clean_auc = runs["additive"]["clean_video_roc_auc"]
+    comparisons = {}
+    for variant in variants:
+        clip_maps = {
+            mode: {clip["video_id"]: clip for clip in runs[mode]["variants"].get(variant, {}).get("clips", [])}
+            for mode in modes
+        }
+        common_ids = sorted(set(clip_maps["additive"]) & set(clip_maps["multiplicative"]))
+        if not common_ids:
+            raise RuntimeError(f"No paired successful clips available for {variant}")
+        paired = {}
+        for mode in modes:
+            clips = [clip_maps[mode][vid] for vid in common_ids]
+            paired[mode] = _summarize_attack_results(
+                (variant,), {variant: clips}, {variant: []},
+                {variant: {clip["video_id"]: clip["attacked_prob"] for clip in clips}},
+                clean, clean_auc, runs[mode]["num_tp_fakes_targeted"], amplitude,
+                require_nonempty=True, modulation_mode=mode,
+            )["variants"][variant]
+        comparisons[variant] = {
+            "num_paired": len(common_ids),
+            "video_ids": common_ids,
+            "modes": paired,
+            "multiplicative_minus_additive": {
+                key: paired["multiplicative"][key] - paired["additive"][key]
+                for key in ("bypass_rate", "auc_drop", "mean_psnr_db")
+            },
+        }
+    result = {
+        "amplitude": float(amplitude),
+        "clean_video_roc_auc": clean_auc,
+        "num_tp_fakes_targeted": runs["additive"]["num_tp_fakes_targeted"],
+        "comparison": comparisons,
+        "runs": runs,
+    }
+    if result_file:
+        _atomic_write_json(result_file, result)
+    return result
 
 
 if __name__ == "__main__":

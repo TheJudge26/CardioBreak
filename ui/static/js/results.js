@@ -8,12 +8,12 @@ function buildM3CollapseItems(m3, compactLabels) {
   const variants = m3.variants || {};
   return [
     { label: "Clean", value: m3.clean_auc, color: "#0f172a" },
-    ...["a", "b", "c"].map((key) => ({
+    ...["a", "b", "c", "d"].map((key) => ({
       label: compactLabels ? key.toUpperCase() : (variants[key]?.label || `Var ${key.toUpperCase()}`),
       fullLabel: variants[key]?.label || `Variant ${key.toUpperCase()}`,
       value: variants[key]?.auc,
       ci: variants[key]?.auc_ci,
-      color: key === "c" ? "#b42318" : key === "b" ? "#ea580c" : "#d97706",
+      color: key === "d" ? "#7c3aed" : key === "c" ? "#b42318" : key === "b" ? "#ea580c" : "#d97706",
       extra: `Bypass ${((variants[key]?.bypass ?? 0) * 100).toFixed(1)}% · PSNR ${Number(variants[key]?.psnr ?? 54.35).toFixed(1)} dB`,
     })),
   ].filter((item) => item.value != null);
@@ -175,6 +175,7 @@ function renderM3Detail(m3, log) {
     <div class="detail-kv"><span>Var A (Rigid Sine)</span><strong>${((variants.a?.bypass ?? 0.361) * 100).toFixed(1)}% bypass</strong></div>
     <div class="detail-kv"><span>Var B (HRV Drift)</span><strong>${((variants.b?.bypass ?? 0.389) * 100).toFixed(1)}% bypass</strong></div>
     <div class="detail-kv"><span>Var C (Patch Jitter)</span><strong>${((variants.c?.bypass ?? 0.361) * 100).toFixed(1)}% bypass</strong></div>
+    <div class="detail-kv"><span>Var D (Arterial Harmonic)</span><strong>${variants.d?.bypass != null ? `${(variants.d.bypass * 100).toFixed(1)}% bypass` : "Pending run"}</strong></div>
     <div class="detail-kv"><span>Your Act 3 run</span><strong>${log.act3 ? `${Number(log.act3.left_score).toFixed(2)} → ${Number(log.act3.right_score).toFixed(2)}` : "Not run yet"}</strong></div>
     <div class="detail-kv"><span>Your Act 3 PSNR</span><strong>${log.act3?.psnr_db != null ? `${Number(log.act3.psnr_db).toFixed(1)} dB` : "--"}</strong></div>
     <p class="detail-note">Injecting a feathered skin-matte pulse with TPDF dithering remains invisible (> 50 dB) yet fools physiological consistency detectors.</p>`;

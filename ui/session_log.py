@@ -114,6 +114,7 @@ class SessionScorecard:
                     "gate": clean_det.get("gate", 0.50),
                     "variant": cfg.get("variant"),
                     "amplitude": cfg.get("amplitude"),
+                    "modulation_mode": cfg.get("modulation_mode", "additive"),
                     "target_bpm": cfg.get("target_bpm"),
                     "left_score": clean_det.get("score"),
                     "left_verdict": clean_det.get("verdict"),

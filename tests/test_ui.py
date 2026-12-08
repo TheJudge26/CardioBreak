@@ -427,14 +427,88 @@ class TestTrainedDfdScoring(unittest.TestCase):
 
 
 class TestLivePulseInjector(unittest.TestCase):
-    """Tests for real-time feathered-skin synthetic pulse injection (Variants A/B/C)."""
+    """Tests for real-time feathered-skin synthetic pulse injection (Variants A/B/C/D)."""
+
+    def test_additive_default_parity_and_multiplicative_display_boost_keeps_measurement(self):
+        from ui.live_analysis import LivePulseInjector
+        frame = _make_synthetic_face_frame(160, 120)
+        frame[:, :80] //= 2
+        landmarks = smooth_landmark_coordinates(build_mock_face_landmarks(), None)
+        for variant in ("a", "b", "c", "d"):
+            options = dict(variant=variant, target_bpm=90., amplitude=1.2, seed=7)
+            default = LivePulseInjector(**options)
+            explicit = LivePulseInjector(**options, modulation_mode="additive")
+            first, psnr = default.inject_frame(frame, landmarks, .2)
+            second, other_psnr = explicit.inject_frame(frame, landmarks, .2)
+            np.testing.assert_array_equal(first, second)
+            self.assertEqual(psnr, other_psnr)
+            relative = LivePulseInjector(**options, modulation_mode="multiplicative")
+            boosted = LivePulseInjector(**options, modulation_mode="multiplicative")
+            measured, _, psnr = relative.inject_frame_with_preview(frame, landmarks, .2)
+            other, display, boosted_psnr = boosted.inject_frame_with_preview(frame, landmarks, .2, display_boost=8.)
+            np.testing.assert_array_equal(measured, other)
+            self.assertEqual(psnr, boosted_psnr)
+            self.assertGreater(psnr, 44.)
+            self.assertGreater(float(np.mean(np.abs(display.astype(float) - frame))), float(np.mean(np.abs(other.astype(float) - frame))))
+            np.testing.assert_array_equal(measured[5, 5], frame[5, 5])
+            np.testing.assert_array_equal(measured[int(.42 * 120), int(.385 * 160)], frame[int(.42 * 120), int(.385 * 160)])
+            config = relative.config_dict()
+            with self.assertRaisesRegex(ValueError, "modulation_mode"):
+                relative.configure(modulation_mode="invalid", amplitude=5.)
+            self.assertEqual(relative.config_dict(), config)
+
+    def test_multiplicative_pulse_is_recoverable_from_shaded_skin(self):
+        from ui.live_analysis import LivePulseInjector
+        frame = _make_synthetic_face_frame(160, 120)
+        frame[:, :80] //= 2
+        landmarks = smooth_landmark_coordinates(build_mock_face_landmarks(), None)
+        injector = LivePulseInjector(variant="a", target_bpm=90., amplitude=1.2, modulation_mode="multiplicative")
+        tracker = RealtimeRPPGTracker(window_sec=10., min_seconds=6., method="pos")
+        for i in range(180):
+            injected, _ = injector.inject_frame(frame, landmarks, i / 20.)
+            rois = _extract_roi_rgb_means(injected[:, :, ::-1].copy(), landmarks, 160, 120, include_forehead=True, allow_partial=True)
+            mean_rgb = np.mean([values for values in rois.values() if np.all(np.isfinite(values))], axis=0)
+            state = tracker.update(i / 20., mean_rgb)
+        self.assertEqual(state["status"], "ready")
+        self.assertAlmostEqual(state["bpm"], 90., delta=5.)
+
+    def test_variant_d_live_pulse_retains_fundamental_and_second_harmonic_in_both_modes(self):
+        from rppg_core import estimate_bpm_fft, filter_rppg
+        from ui.live_analysis import LivePulseInjector
+
+        frame = _make_synthetic_face_frame(64, 48)
+        landmarks = smooth_landmark_coordinates(build_mock_face_landmarks(), None)
+        # Use a fully interior skin patch to isolate temporal synthesis from mask geometry.
+        alpha_maps = {"skin_alpha": np.ones(frame.shape[:2], dtype=np.float32)}
+        fs = 30.0
+        timestamps = np.arange(int(40 * fs)) / fs
+        freq = np.fft.rfftfreq(len(timestamps), d=1.0 / fs)
+        for mode in ("additive", "multiplicative"):
+            with self.subTest(mode=mode):
+                injector = LivePulseInjector(
+                    variant="d", target_bpm=72.0, amplitude=1.2, seed=7, modulation_mode=mode
+                )
+                means = []
+                for timestamp in timestamps:
+                    measured, _, psnr = injector.inject_frame_with_preview(
+                        frame, landmarks, timestamp, alpha_maps=alpha_maps
+                    )
+                    self.assertGreater(psnr, 44.0)
+                    means.append(float(measured[:, :, 1].mean()))
+                pulse = np.asarray(means)
+                self.assertAlmostEqual(estimate_bpm_fft(filter_rppg(pulse, fs=fs), fs=fs), 72.0, delta=4.0)
+                power = np.abs(np.fft.rfft(pulse - pulse.mean())) ** 2
+                fundamental = float(power[(freq > 0.9) & (freq < 1.5)].sum())
+                harmonic = float(power[(freq > 2.0) & (freq < 2.8)].sum())
+                self.assertGreater(harmonic / fundamental, 0.04)
+                self.assertLess(harmonic / fundamental, 0.09)
 
     def test_inject_frame_preserves_high_psnr_and_excludes_eyes_and_mouth(self):
         from ui.live_analysis import LivePulseInjector
 
         frame = _make_synthetic_face_frame(320, 240)
         landmarks = smooth_landmark_coordinates(build_mock_face_landmarks(), None)
-        for variant in ("a", "b", "c"):
+        for variant in ("a", "b", "c", "d"):
             injector = LivePulseInjector(variant=variant, target_bpm=102.0, amplitude=0.8, seed=7)
             injected, psnr = injector.inject_frame(frame, landmarks, timestamp_sec=0.25)
             self.assertEqual(injected.shape, frame.shape)
@@ -1028,6 +1102,49 @@ class TestPreviewWorkerAndFastAPIWebSocket(unittest.TestCase):
                     stop_resp = client.post("/api/camera/stop")
                     self.assertEqual(stop_resp.status_code, 200)
                     self.assertFalse(stop_resp.json()["camera_started"])
+
+    def test_modulation_api_resets_measurements_validates_and_restores_default(self):
+        from ui.app import create_app
+        from ui.capture import PreviewWorker
+        with tempfile.TemporaryDirectory() as tmpdir:
+            manifest = self._make_manifest(tmpdir)
+            with patch("ui.capture.create_face_landmarker", return_value=_MockLandmarker()), patch(
+                "ui.capture.mp", SimpleNamespace(Image=lambda **kw: kw, ImageFormat=SimpleNamespace(SRGB=1))
+            ):
+                worker = PreviewWorker(manifest, width=160, height=120, target_fps=20)
+                with TestClient(create_app(manifest=manifest, worker=worker)) as client:
+                    client.post("/api/source", json={"mode": "live_attack", "camera_source": "browser"})
+                    self.assertEqual(worker.state()["attack_config"]["modulation_mode"], "additive")
+                    jpeg = _encode_bgr_jpeg(_make_synthetic_face_frame(160, 120))
+                    worker.ingest_browser_frame(jpeg, .1)
+                    self.assertGreater(len(worker._tracker_attacked._buffer), 0)
+                    previous_gen = worker._source_gen
+                    response = client.post("/api/attack-config", json={"modulation_mode": "multiplicative"})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertGreater(worker._source_gen, previous_gen)
+                    self.assertEqual(response.json()["attack_config"]["modulation_mode"], "multiplicative")
+                    self.assertIsNone(response.json()["live_attack"]["psnr_db"])
+                    self.assertIsNone(response.json()["session_log"]["act3"])
+                    for analyzer in (worker._tracker_camera, worker._tracker_attacked, worker._live_detector, worker._live_detector_attacked):
+                        self.assertEqual(len(analyzer._buffer), 0)
+                    with client.websocket_connect("/ws/camera") as ws:
+                        ws.send_bytes(jpeg)
+                        state = ws.receive_json()
+                        self.assertEqual(state["live_attack"]["modulation_mode"], "multiplicative")
+                        self.assertIsNotNone(state["live_attack"]["psnr_db"])
+                    legacy = client.post("/api/attack-config", json={"variant": "c"})
+                    self.assertEqual(legacy.json()["attack_config"]["modulation_mode"], "multiplicative")
+                    self.assertEqual(client.post("/api/attack-config", json={"modulation_mode": "invalid"}).status_code, 422)
+                    client.post("/api/source", json={"mode": "live_stress", "camera_source": "browser"})
+                    client.post("/api/stress-config", json={"input_mode": "injected"})
+                    worker.ingest_browser_frame(jpeg, .2)
+                    self.assertGreater(len(worker._tracker_camera._buffer), 0)
+                    client.post("/api/attack-config", json={"modulation_mode": "additive"})
+                    self.assertEqual(len(worker._tracker_camera._buffer), 0)
+                    self.assertEqual(len(worker._tracker_attacked._buffer), 0)
+                    client.post("/api/attack-config", json={"modulation_mode": "multiplicative"})
+                    reset = client.post("/api/restart").json()["state"]
+                    self.assertEqual(reset["attack_config"]["modulation_mode"], "additive")
 
     def test_detector_config_and_view_mode_invariance_over_websocket(self):
         from ui.app import create_app
@@ -2162,6 +2279,10 @@ console.log(JSON.stringify({ act1Status, initSigStatus, uploadSigStatus, cardCou
                 self.assertEqual(atk_resp.status_code, 200)
                 self.assertEqual(atk_resp.json()["attack_config"]["variant"], "c")
                 self.assertEqual(atk_resp.json()["attack_config"]["view_mode"], "delta")
+
+                variant_d_resp = client.post("/api/attack-config", json={"variant": "d"})
+                self.assertEqual(variant_d_resp.status_code, 200)
+                self.assertEqual(variant_d_resp.json()["attack_config"]["variant"], "d")
 
                 stress_resp = client.post(
                     "/api/stress-config",

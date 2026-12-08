@@ -31,9 +31,13 @@ from deepfake_detector import (
 )
 from pulse_attacker import (
     DEFAULT_HEMOGLOBIN_WEIGHTS,
+    ModulationMode,
     SKIN_ROI_PATCHES,
     apply_tpdf_dithering,
     build_feathered_skin_alpha_maps,
+    scale_pulse_delta,
+    validate_modulation_mode,
+    variant_d_sample,
 )
 from rppg_core import estimate_bpm_fft, extract_chrom, extract_pos, face_oval_indices
 from webcam_demo import RealtimeRPPGTracker
@@ -579,16 +583,23 @@ class LivePulseInjector:
         amplitude: float = 0.8,
         visual_boost: float = 1.0,
         seed: int = 42,
+        modulation_mode: ModulationMode = "additive",
     ) -> None:
         self.variant = "b"
         self.target_bpm = 105.0
         self.amplitude = 0.8
         self.visual_boost = 1.0
+        self.modulation_mode: ModulationMode = "additive"
         self._seed = int(seed)
         self._rng = np.random.default_rng(self._seed)
         self._display_rng = np.random.default_rng(self._seed + 7919)
         self._hrv_p1 = float(self._rng.uniform(0.0, 2.0 * np.pi))
         self._hrv_p2 = float(self._rng.uniform(0.0, 2.0 * np.pi))
+        # Use a dedicated stream so Variant D does not change Variant C's
+        # existing per-patch random parameters for a given seed.
+        self._respiratory_phase = float(
+            np.random.default_rng(self._seed + 104729).uniform(0.0, 2.0 * np.pi)
+        )
         self._patch_params: dict[str, tuple[float, float, float, float]] = {}
         self._init_patch_params()
 
@@ -599,6 +610,7 @@ class LivePulseInjector:
             target_bpm=target_bpm,
             amplitude=amplitude,
             visual_boost=visual_boost,
+            modulation_mode=modulation_mode,
         )
 
     def _init_patch_params(self) -> None:
@@ -623,12 +635,15 @@ class LivePulseInjector:
         target_bpm: float | None = None,
         amplitude: float | None = None,
         visual_boost: float | None = None,
+        modulation_mode: ModulationMode | None = None,
     ) -> dict[str, Any]:
         """Validate and update live injection parameters."""
+        if modulation_mode is not None:
+            validate_modulation_mode(modulation_mode)
         if variant is not None:
             v = str(variant).lower().strip()
-            if v not in ("a", "b", "c"):
-                raise ValueError(f"Unsupported attack variant: {variant} (expected a, b, or c)")
+            if v not in ("a", "b", "c", "d"):
+                raise ValueError(f"Unsupported attack variant: {variant} (expected a, b, c, or d)")
             self.variant = v
         if target_bpm is not None:
             bpm = float(target_bpm)
@@ -645,6 +660,8 @@ class LivePulseInjector:
             if not np.isfinite(boost) or not (1.0 <= boost <= 20.0):
                 raise ValueError(f"visual_boost must lie in [1.0, 20.0] (got {visual_boost})")
             self.visual_boost = boost
+        if modulation_mode is not None:
+            self.modulation_mode = modulation_mode
         return self.config_dict()
 
     def config_dict(self) -> dict[str, Any]:
@@ -653,6 +670,7 @@ class LivePulseInjector:
             "target_bpm": round(self.target_bpm, 1),
             "amplitude": round(self.amplitude, 2),
             "visual_boost": round(self.visual_boost, 1),
+            "modulation_mode": self.modulation_mode,
         }
 
     def _advance_phase(self, timestamp_sec: float) -> float:
@@ -714,6 +732,15 @@ class LivePulseInjector:
                 drift_term = 0.25 * 0.35 * np.sin(2.0 * np.pi * drift_hz * ts + drift_phi)
                 val = float((eff_amp * amp_scale) * np.sin(phase + static_off + drift_term))
                 scalar_field += alpha_maps[patch] * val
+        elif self.variant == "d":
+            # The live path is causal, so it uses the conservative bound from
+            # ``variant_d_sample`` rather than peeking at the complete window
+            # to normalize future samples.
+            val = float(variant_d_sample(
+                phase, timestamp_sec, amplitude=eff_amp,
+                respiratory_phase=self._respiratory_phase,
+            ))
+            scalar_field = skin_alpha * val
         else:
             val = float(eff_amp * np.sin(phase))
             scalar_field = skin_alpha * val
@@ -723,6 +750,7 @@ class LivePulseInjector:
         measured = frame_bgr.copy()
         skin_pixels = frame_bgr[active_mask].astype(np.float64)
         deltas = scalar_field[active_mask, None].astype(np.float64) * weights[None, :]
+        deltas = scale_pulse_delta(deltas, skin_pixels, self.modulation_mode)
         measured[active_mask] = apply_tpdf_dithering(skin_pixels + deltas, rng=self._rng)
 
         diff = measured.astype(np.float64) - frame_bgr.astype(np.float64)
