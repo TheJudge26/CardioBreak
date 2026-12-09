@@ -44,12 +44,12 @@ Ground rules:
 | 1.1 Docs, prepare command, charts | Complete |
 | 1.2 Trained 51-feature UI detector | Complete |
 | 1.3 Optional real H.264 verification | Complete |
-| 2.1 UBFC cache/lifecycle hardening | Complete; original UBFC recording rerun pending data |
+| 2.1 UBFC cache/lifecycle hardening | Complete; original 6-gt recording rerun on supplied Drive data |
 | 2.2 SVM warning cleanup | Complete, including Starlette test-client warning cleanup |
 | 2.3 Camera/clip pipeline extraction | Complete; standalone detection badge remains optional |
-| 3.1 Multiplicative modulation | Implementation verified; real 36-clip benchmark pending data (Step 3.1.2 not complete) |
-| 3.2 Multi-harmonic Variant D | Implemented and measured on 36 original TP fakes during Step 4.2; compression survival remains pending |
-| 3.3 Attack compression-survival sweep | Implemented and tested; real attacked-DFD sweep pending data |
+| 3.1 Multiplicative modulation | Complete: real 36-target additive-vs-multiplicative comparison audited |
+| 3.2 Multi-harmonic Variant D | Complete: real amplitude/bitrate compression survival measured separately |
+| 3.3 Attack compression-survival sweep | Complete: 48-point real DFD H.264 grid, zero skipped points |
 | 4.1 Expanded identity clusters | Multi-corpus loader/matching, pair-failure isolation, bootstrap metadata and `make bootstrap` implemented; real `>=20`-component run and revised CIs pending FF++ c23 data |
 | 4.2 Spoof-aware defenses | Complete: real matched clean/A-D comparison, paired CIs, audited JSON and Figure 6; no demonstrated defense gain |
 
@@ -104,8 +104,11 @@ Ground rules:
 - Refresh MediaPipe every 500 raw frames, preserving EMA coordinates, motion and
   timestamps. `landmarker_reset_interval` permits overrides.
 - `make rppg-clip` passes Drive `cache/rgb_signals`. Cached synthetic evaluation
-  and a 2,001-frame native tracker-lifecycle smoke passed. The original failing
-  UBFC recording still needs a rerun when data is mounted.
+  and a 2,001-frame native tracker-lifecycle smoke passed. The original `6-gt`
+  recording was rerun from the supplied Drive using its portable RGB cache; the
+  result is recorded in `cache/roadmap/ubfc_6_gt_result.json`. It produced 13
+  valid windows: Green MAE `8.043 BPM`, CHROM `3.680 BPM`, and POS `3.559 BPM`.
+  This remains an UBFC heart-rate check only and does not enter DFD classification.
 
 ### 2.2 sklearn SVM calibration (complete)
 
@@ -134,7 +137,7 @@ Goal: test whether spoofing realism/bypass can exceed the published 38.9% at
 amplitude 0.8 FFV1 and measure survival under H.264. Improvements are hypotheses
 until the corresponding evaluations have been run.
 
-### 3.1 Beer–Lambert contrast-normalized modulation (implemented; research run pending)
+### 3.1 Beer–Lambert contrast-normalized modulation (real DFD run complete)
 
 - Add `modulation_mode: Literal["additive", "multiplicative"] = "additive"`
   to `inject_variants_into_video` and `LivePulseInjector`, propagated through
@@ -153,9 +156,19 @@ until the corresponding evaluations have been run.
   All 27 source/test Python files compile, `git diff --check`
   passes, and browser smoke checks confirm the Relative/additive control and API
   state with no console or network errors. The smoke server/log are cleaned up.
-- Real clips are absent in the current workspace and the G: Drive is unmounted.
-  Run `make attack-compare` when the data becomes available; never populate new
-  research metrics from the synthetic or mocked tests.
+- The supplied Drive DFD cohort is staged under `data/step42/dfd_dataset`. The real
+  36-target comparison is run by `make roadmap-evals`; it reuses the frozen Step 4.2
+  folds and keeps additive and multiplicative outputs separate. Synthetic or mocked
+  tests are not used as research measurements.
+
+The completed comparison paired all 36 targets for every variant at amplitude `0.8`.
+The clean baseline AUC is `0.6685483871`; full-cohort attacked AUCs are additive
+versus multiplicative: A `0.6140` vs `0.6091`, B `0.6094` vs `0.6097`, C
+`0.5901` vs `0.5925`, and D `0.6062` vs `0.6086`. Bypass rates are A `38.9%`
+vs `33.3%`, B `38.9%` vs `38.9%`, C `36.1%` vs `33.3%`, and D `36.1%` vs
+`30.6%`. Mean PSNR remains `54.349–54.360 dB` additive versus `54.354–54.363
+dB` multiplicative. The result is exploratory and remains limited by five
+identity components.
 
 ### 3.2 Multi-harmonic arterial waveform: Variant D
 
@@ -175,7 +188,8 @@ so it does not peek at future frames. Variant D is selectable in Act 3 and is
 accepted by the offline attack runner and presenter-pack manifest. The Step 4.2
 real run measured D on the 36 original TP fakes: 36.1% bypass, full 122-clip
 attacked AUC 0.6062 and PSNR 54.36 dB at amplitude 0.8. These results are separate
-from the published A-C table; D-specific bootstrap and compression remain pending.
+  from the published A-C table; the completed Step 3.3 grid supplies D's real
+  compression-survival measurements separately.
 
 Verification includes exact `0.25²` second-harmonic power and respiratory
 sidebands without HRV, seeded HRV spectral bands, peak normalization, FFV1 pulse
@@ -201,7 +215,9 @@ and null unmeasured D metrics; the smoke server and temporary files are removed.
   directory. Multi-amplitude single-path input is rejected. Temporary MP4s are
   cleaned by default; `keep_encoded=True` requires an explicit output directory.
 - Programmatic use is preferred because the caller must supply the frozen fold
-  model or detector bundle/video ID. No real DFD result is claimed yet.
+  model or detector bundle/video ID. The completed real run uses one fixed
+  original-model true-positive DFD target per variant; it is not a 36-target
+  aggregate.
 
 Verification: focused synthetic tests cover the four-by-three grid, actual
 bundled-FFmpeg H.264 output, yuv420p telemetry, mocked pulse/detector survival,
@@ -210,7 +226,11 @@ implementation verification passed the 162-test suite (47 UI) in 214.070 seconds
 with `PYTHONWARNINGS=error`
 and zero failures, skips, or Python warnings. All 27 Python files compile and
 `git diff --check` passes.
-Real attacked DFD compression-survival measurements remain pending data.
+The supplied DFD sources and frozen folds were staged. The completed run evaluates
+all four variants at amplitudes `{0.8, 1.2, 1.6, 2.2}` and bitrates `{2000, 1000,
+500}` kbps: 48 valid points, zero skipped points, real `libx264` `yuv420p` output,
+and measured bitrate/PSNR/pulse/detector telemetry. The compact audit is
+`docs/results/roadmap_step31_step33.json`; raw curves remain under `cache/roadmap/`.
 
 ## Phase 4: Detector and counter-defense upgrades
 
@@ -244,6 +264,12 @@ that a particular confidence interval excludes zero; report actual estimates.
   real run and CIs are pending a separate FF++ c23 dataset. Once available, use at
   least 20 usable components and report observed CIs rather than assuming they
   narrow or exclude zero.
+
+All DFD-only roadmap evaluations are now complete. The real UBFC rerun, the
+36-target modulation comparison and the 48-point compression grid are audited
+under `docs/results/roadmap_step31_step33.json`; their detailed run record is
+`docs/STEP_3_1_3_3_RUN.md`. The only remaining data-dependent roadmap item is
+Step 4.1's combined DFD+FF++ c23 evaluation.
 - Reproduce paired combined-cohort attacks and CIs with the same pair cap:
   `make attack FFPP_DATASET="<c23 root>" MAX_PAIRS=80 MAX_CLIPS=36`, then
   `make bootstrap FFPP_DATASET="<c23 root>" MAX_PAIRS=80`. Bootstrap rebuilds the

@@ -23,6 +23,7 @@
 #   make detector FFPP_DATASET="D:/datasets/faceforensics_c23" -> Combine both corpora
 #   make bootstrap FFPP_DATASET="D:/datasets/faceforensics_c23" -> Recompute CIs only
 #   make defense MAX_PAIRS=80 -> Compare M2 vs. spoof-aware ROCs from saved A-D attacks
+#   make roadmap-evals -> Run the remaining real DFD modulation/compression evaluations
 # ============================================================================
 
 # --- Environment & Path Configuration ---------------------------------------
@@ -67,7 +68,7 @@ DEFENSE_BOOTSTRAPS ?= 1000
 # Set `make` with no arguments to show the help menu instead of running heavy code.
 .DEFAULT_GOAL := help
 
-.PHONY: help check-drive prepare ui webcam demo compare ubfc rppg-clip detector attack attack-compare benchmark bootstrap defense \
+.PHONY: help check-drive prepare ui webcam demo compare ubfc rppg-clip ubfc-original stage-roadmap-data detector attack attack-compare roadmap-evals benchmark bootstrap defense \
         results figures test test-ui test-fast test-h264 clean
 
 # ----------------------------------------------------------------------------
@@ -89,12 +90,15 @@ help:
 	@echo "  make figures     Open the 5 saved PNG result charts from Google Drive"
 	@echo "  make ubfc        Run 8-subject UBFC heart-rate check using cached RGB signals"
 	@echo "  make rppg-clip   Run single-clip UBFC check on CLIP=$(CLIP) (RGB cache first)"
+	@echo "  make stage-roadmap-data  Stage original UBFC 6-gt and inspect supplied Drive"
+	@echo "  make ubfc-original      Rerun the original UBFC 6-gt recording"
 	@echo "  make detector    Run deepfake detector using cached Drive ROI signals"
 	@echo "                   Optional: FFPP_DATASET=<c23 root> for DFD + FF++ evaluation"
 	@echo "  make attack      Run quick adversarial pulse attack on MAX_CLIPS=$(MAX_CLIPS) clips"
 	@echo "                   MODULATION=additive or multiplicative; AMPLITUDE=$(AMPLITUDE)"
 	@echo "                   DEFENSE_FEATURES=<dir> saves defense windows before FFV1 cleanup"
 	@echo "  make attack-compare  Compare modulation modes on COMPARE_CLIPS=$(COMPARE_CLIPS) TP fakes"
+	@echo "  make roadmap-evals    Run real 3.1 comparison and 3.3 compression sweep"
 	@echo "  make benchmark   Run full stress-test benchmark pipeline (corneal/bitrate/window)"
 	@echo "  make bootstrap   Recompute 1,000 component-bootstrap CIs without stress sweeps"
 	@echo "  make defense     Compare 51 vs. 61 features on identical clean/A-D cohorts"
@@ -185,6 +189,14 @@ ubfc: check-drive
 rppg-clip: check-drive
 	"$(PYTHON)" -c "import json; from rppg_core import evaluate_ubfc_clip; print(json.dumps(evaluate_ubfc_clip(r'$(DRIVE_DATA)/ubfc_rppg/$(CLIP)/vid.avi', r'$(MODEL)', r'$(DRIVE_DATA)/ubfc_rppg/$(CLIP)/gtdump.xmp', rgb_cache_dir=r'$(DRIVE_DATA)/cache/rgb_signals'), indent=2))"
 
+# Reproduce the original failing UBFC recording from the staged supplied Drive
+# copy. This target reports only heart-rate MAE and writes cache/roadmap output.
+stage-roadmap-data:
+	"$(PYTHON)" -W error scripts/stage_roadmap_data.py
+
+ubfc-original:
+	"$(PYTHON)" -W error scripts/run_ubfc_original.py
+
 # Step 2: Evaluates the 5-fold identity-disjoint deepfake detector across
 # Coherence, Coherence+PLV, and Coherence+PLV+MultiBandPivot features.
 # SVM probabilities use explicit sigmoid calibration; fold_classifiers records
@@ -207,6 +219,13 @@ attack: check-drive
 # Writes new local per-mode/comparison JSONs; temporary FFV1 videos are purged.
 attack-compare: check-drive
 	"$(PYTHON)" -c "import json; from pulse_attacker import benchmark_modulation_modes; result = benchmark_modulation_modes(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', model_path=r'$(MODEL)', detector_cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', max_clips=$(COMPARE_CLIPS), amplitude=$(AMPLITUDE), detector_max_pairs=$(MAX_PAIRS), $(FFPP_ARG)); print(json.dumps(result['comparison'], indent=2))"
+
+# Runs the saved-frozen-cohort real evaluations that were added after Step 4.2:
+# all 36 TP fakes for additive-vs-multiplicative comparison, then the real DFD
+# amplitude/bitrate compression curves. Requires data/step42 from stage-roadmap-data
+# and the completed Step 4.2 DFD artifacts; FF++ is not involved.
+roadmap-evals:
+	"$(PYTHON)" -W error scripts/run_missing_roadmap_evals.py
 
 # Step 4: Runs the full forensics benchmark locally (corneal study, H.264
 # compression sweep, 10s vs 30s window sweep, UBFC CIs, and PNG plots).
