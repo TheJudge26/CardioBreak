@@ -17,6 +17,7 @@ import hashlib
 from inspect import signature
 import json
 import math
+import os
 from pathlib import Path
 import random
 import re
@@ -65,6 +66,12 @@ DFD_MANIPULATED_RE = re.compile(
 )
 DFD_ORIGINAL_RE = re.compile(r"^(?P<actor>[A-Za-z0-9]+)__(?P<scene>.+)$")
 FFPP_PAIR_RE = re.compile(r"^(?P<target>[A-Za-z0-9]+)_(?P<source>[A-Za-z0-9]+)$")
+
+# Corpus prefixes are applied before identity graph construction so numeric
+# IDs from DFD and FaceForensics++ can never become one connected component.
+DFD_CORPUS = "DFD"
+FFPP_CORPUS = "FF++"
+CORPUS_ID_PREFIXES = {DFD_CORPUS: "dfd_", FFPP_CORPUS: "ffpp_"}
 
 COHERENCE_FEATURE_NAMES = tuple(
     f"{r1}_{r2}_{stat}"
@@ -278,16 +285,16 @@ def split_by_connected_identities(pairs, n_splits: int = 5, seed: int = 42):
 def parse_video_identity_metadata(
     video_path: Path, dataset_root: Path | None = None
 ) -> dict | None:
-    """Parse real/fake label, source/target identities, and scene from video path."""
+    """Parse DFD or FaceForensics++ identity metadata from a video path."""
     path = Path(video_path)
     stem = path.stem
-    parts_lower = [part.lower() for part in path.parts]
-
-    rel_id = (
-        path.relative_to(dataset_root).as_posix()
-        if dataset_root is not None
-        else path.as_posix()
-    )
+    relative = path.relative_to(dataset_root) if dataset_root is not None else path
+    rel_id = relative.as_posix()
+    # Workspace/temporary-directory names may contain "fake" or "real";
+    # only directories inside the dataset carry label information.
+    parts_lower = [part.lower() for part in relative.parts[:-1]]
+    if any("ubfc" in part for part in parts_lower):
+        return None
 
     is_manipulated_dir = any(
         any(tok in part for tok in ("manipulated", "fake", "deepfakes", "faceswap"))
@@ -296,6 +303,11 @@ def parse_video_identity_metadata(
     is_original_dir = any(
         any(tok in part for tok in ("original", "real")) for part in parts_lower
     )
+    is_ffpp_layout = any(part == "original_sequences" for part in parts_lower) or any(
+        part == "manipulated_sequences" for part in parts_lower
+    )
+    corpus = DFD_CORPUS
+    match_key = None
 
     m_dfd_fake = DFD_MANIPULATED_RE.match(stem)
     if m_dfd_fake:
@@ -304,6 +316,7 @@ def parse_video_identity_metadata(
         scene = m_dfd_fake.group("scene")
         clip_tag = m_dfd_fake.group("tag")
         label = 1
+        match_key = target_id
     else:
         m_dfd_orig = DFD_ORIGINAL_RE.match(stem)
         if m_dfd_orig and not is_manipulated_dir:
@@ -313,23 +326,35 @@ def parse_video_identity_metadata(
             scene = m_dfd_orig.group("scene")
             clip_tag = "original"
             label = 0
+            match_key = target_id
         else:
             m_ffpp = FFPP_PAIR_RE.match(stem)
             if m_ffpp and is_manipulated_dir:
                 target_id = m_ffpp.group("target")
                 source_id = m_ffpp.group("source")
-                scene = stem
-                clip_tag = path.parent.name
+                corpus = FFPP_CORPUS
+                scene = target_id
+                match_key = target_id
+                try:
+                    manip_idx = parts_lower.index("manipulated_sequences")
+                    clip_tag = relative.parts[manip_idx + 1]
+                except (ValueError, IndexError):
+                    clip_tag = path.parent.name
                 label = 1
-            elif is_original_dir and not is_manipulated_dir:
-                actor_id = stem.split("_")[0]
+            elif is_original_dir and not is_manipulated_dir and is_ffpp_layout and stem.isdecimal():
+                actor_id = stem
                 target_id = actor_id
                 source_id = actor_id
-                scene = stem
+                scene = target_id
                 clip_tag = "original"
                 label = 0
+                corpus = FFPP_CORPUS
+                match_key = target_id
             else:
                 return None
+
+    if match_key is None:
+        match_key = target_id
 
     return {
         "video_id": rel_id,
@@ -339,6 +364,8 @@ def parse_video_identity_metadata(
         "source_id": str(source_id),
         "scene": str(scene),
         "clip_tag": str(clip_tag),
+        "corpus": corpus,
+        "match_key": str(match_key),
     }
 
 
@@ -364,6 +391,129 @@ def discover_dfd_dataset(dataset_root: str | Path) -> list[dict]:
         )
 
     return clips
+
+
+def roi_cache_dir_for_clip(cache_dir: str | Path, clip: dict) -> Path:
+    """Keep FF++ ROI entries separate from an existing DFD cache directory.
+
+    Cache schemas and filename keys predate multi-corpus runs. A corpus-specific
+    directory prevents same-name/same-size source videos from aliasing without
+    changing the portable `.npz` format or DFD cache location.
+    """
+    root = Path(cache_dir)
+    corpus = str(clip.get("corpus", DFD_CORPUS))
+    if corpus == DFD_CORPUS:
+        return root
+    corpus_slug = CORPUS_ID_PREFIXES.get(corpus, "other_corpus_").rstrip("_")
+    method_slug = re.sub(r"[^a-z0-9]+", "_", str(clip.get("clip_tag", "original")).lower()).strip("_")
+    return root / corpus_slug / (method_slug or "unknown_method")
+
+
+def _prefix_corpus_clip(clip: dict, corpus: str) -> dict:
+    """Namespace identities and video IDs before connected-component splitting."""
+    try:
+        prefix = CORPUS_ID_PREFIXES[corpus]
+    except KeyError:
+        raise ValueError(f"Unsupported dataset corpus: {corpus!r}") from None
+    out = dict(clip)
+    out["corpus"] = corpus
+    out["source_id"] = f"{prefix}{clip['source_id']}"
+    out["target_id"] = f"{prefix}{clip['target_id']}"
+    out["match_key"] = f"{prefix}{clip.get('match_key', clip['target_id'])}"
+    out["video_id"] = f"{prefix.rstrip('_')}/{clip['video_id']}"
+    return out
+
+
+def discover_multicorpus_dataset(
+    dfd_root: str | Path | None = None,
+    ffpp_root: str | Path | None = None,
+) -> list[dict]:
+    """Load DFD plus optional FF++ clips with globally isolated identities.
+
+    Each supplied root must contain matched clips from its requested corpus;
+    ``None`` explicitly omits that corpus. Every identity is prefixed before
+    matching or graph splitting. Explicit FF++ roots cannot silently fall back
+    to a DFD-only evaluation after c40/raw copies are excluded.
+    """
+    roots = []
+    for raw_root, corpus in ((dfd_root, DFD_CORPUS), (ffpp_root, FFPP_CORPUS)):
+        if raw_root is None or str(raw_root).strip() == "":
+            continue
+        root = Path(raw_root).resolve()
+        if not root.is_dir():
+            raise FileNotFoundError(f"Dataset directory not found: {root}")
+        roots.append((root, corpus))
+    if not roots:
+        raise ValueError("At least one DFD or FF++ dataset root is required")
+
+    clips = []
+    seen_paths = set()
+    discovered_by_root = {}
+    for root, corpus in roots:
+        if root not in discovered_by_root:
+            discovered_by_root[root] = discover_dfd_dataset(root)
+        corpus_clips = []
+        for clip in discovered_by_root[root]:
+            if clip["corpus"] != corpus:
+                continue
+            # Explicitly exclude FF++ raw/c40 copies when a full download tree
+            # contains several compression levels. Flattened c23-only trees
+            # without a compression directory are still supported.
+            if corpus == FFPP_CORPUS:
+                parts = Path(clip["video_path"]).relative_to(root).parts[:-1]
+                levels = {part.lower() for part in parts if re.fullmatch(r"(?:c\d+|raw)", part.lower())}
+                if levels and levels != {"c23"}:
+                    continue
+            corpus_clips.append(clip)
+
+        real_keys = {
+            (clip["match_key"], clip["scene"])
+            for clip in corpus_clips if clip["label"] == 0
+        }
+        fake_keys = {
+            (clip["match_key"], clip["scene"])
+            for clip in corpus_clips if clip["label"] == 1
+        }
+        if not real_keys & fake_keys:
+            quality = " c23" if corpus == FFPP_CORPUS else ""
+            raise RuntimeError(
+                f"No matched {corpus}{quality} real/fake clips found under: {root}. "
+                "Supply originals and their same-corpus manipulated videos; "
+                "FF++ raw/c40 copies and UBFC recordings are excluded."
+            )
+        for clip in corpus_clips:
+            absolute = os.path.normcase(str(Path(clip["video_path"]).resolve()))
+            if absolute in seen_paths:
+                continue
+            seen_paths.add(absolute)
+            clips.append(_prefix_corpus_clip(clip, corpus))
+    if not clips:
+        raise RuntimeError("No valid DFD or FF++ clips found in the supplied roots")
+    return clips
+
+
+def _complete_matched_video_ids(clips: list[dict], usable_video_ids) -> set[str]:
+    """Keep a selected pair only when both members have usable features.
+
+    Combined-corpus evaluation must retain same-corpus real controls after
+    decoding, tracking or window extraction failures. Selection returns one
+    real/fake pair per corpus/target/scene key.
+    """
+    usable = set(usable_video_ids)
+    labels_by_key = defaultdict(set)
+    key_by_video = {}
+    for clip in clips:
+        vid = clip["video_id"]
+        if vid not in usable:
+            continue
+        key = (
+            clip.get("corpus", DFD_CORPUS),
+            clip.get("match_key", clip["target_id"]),
+            clip["scene"],
+        )
+        key_by_video[vid] = key
+        labels_by_key[key].add(clip["label"])
+    return {vid for vid, key in key_by_video.items() if labels_by_key[key] == {0, 1}}
 
 
 def _build_greedy_disjoint_blocks(
@@ -432,12 +582,21 @@ def build_matched_dfd_pairs(
     n_splits: int = 5,
     seed: int = 42,
 ):
-    """Select balanced real/fake pairs matched on (target_id, scene) without identity leakage."""
+    """Select balanced real/fake pairs without cross-corpus matching.
+
+    The historical function name is retained.  New corpus-aware records are
+    matched on ``(corpus, match_key, scene)``; legacy records fall back to the
+    original ``(target_id, scene)`` key.
+    """
     reals_by_key = {}
     fakes_by_key = defaultdict(list)
 
     for clip in clips:
-        key = (clip["target_id"], clip["scene"])
+        key = (
+            clip.get("corpus", DFD_CORPUS),
+            clip.get("match_key", clip["target_id"]),
+            clip["scene"],
+        )
         if clip["label"] == 0:
             reals_by_key.setdefault(key, clip)
         else:
@@ -558,6 +717,10 @@ def build_matched_dfd_pairs(
         "selected_components": len(selected_components),
         "num_pairs": len(ordered_pairs),
         "num_videos": len(selected_videos),
+        "videos_by_corpus": {
+            corpus: sum(clip.get("corpus", DFD_CORPUS) == corpus for clip in selected_videos)
+            for corpus in sorted({clip.get("corpus", DFD_CORPUS) for clip in selected_videos})
+        },
     }
     return selected_videos, stats
 
@@ -1460,10 +1623,15 @@ def run_deepfake_detector(
     n_splits: int = 5,
     target_height: int | None = 720,
     seed: int = 42,
+    ffpp_dataset_root: str | Path | None = None,
 ) -> dict:
-    """Run the rPPG deepfake detector end-to-end on compressed real vs. fake matched videos."""
+    """Run the detector on DFD, or DFD plus an optional FF++ c23 corpus."""
     print("Running Deepfake Detector evaluation...")
-    clips = discover_dfd_dataset(dataset_root)
+    clips = (
+        discover_multicorpus_dataset(dataset_root, ffpp_dataset_root)
+        if ffpp_dataset_root
+        else discover_dfd_dataset(dataset_root)
+    )
     selected_videos, subset_stats = build_matched_dfd_pairs(
         clips, max_pairs=max_pairs, n_splits=n_splits, seed=seed
     )
@@ -1477,6 +1645,7 @@ def run_deepfake_detector(
     y_list, pair_list, video_id_list = [], [], []
     video_path_map = {}
     skipped_videos = []
+    features_by_video = {}
 
     total_videos = len(selected_videos)
     for idx, clip in enumerate(selected_videos, start=1):
@@ -1484,7 +1653,7 @@ def run_deepfake_detector(
             rois = get_multi_roi_video_signals(
                 clip["video_path"],
                 model_path,
-                cache_dir=cache_dir,
+                cache_dir=roi_cache_dir_for_clip(cache_dir, clip),
                 max_seconds=max_seconds,
                 target_height=target_height,
             )
@@ -1503,6 +1672,27 @@ def run_deepfake_detector(
             print(f"  [{idx}/{total_videos}] Skipped {clip['video_id']}: 0 valid windows")
             continue
 
+        features_by_video[clip["video_id"]] = (x_coh, x_piv)
+
+        if idx % 10 == 0 or idx == total_videos:
+            tag = "cache" if rois.get("from_cache") else "extracted"
+            print(
+                f"  [{idx}/{total_videos}] {clip['video_id']} "
+                f"({tag}, {len(x_coh)} windows)"
+            )
+
+    usable_ids = (
+        _complete_matched_video_ids(selected_videos, features_by_video)
+        if ffpp_dataset_root else set(features_by_video)
+    )
+    for clip in selected_videos:
+        vid = clip["video_id"]
+        if vid not in features_by_video:
+            continue
+        if vid not in usable_ids:
+            skipped_videos.append({"video_id": vid, "reason": "matched partner has no usable multi-ROI windows"})
+            continue
+        x_coh, x_piv = features_by_video[vid]
         n_win = len(x_coh)
         X_coh_list.append(x_coh)
         X_piv_list.append(x_piv)
@@ -1515,13 +1705,6 @@ def run_deepfake_detector(
         pair_list.extend([pair_meta] * n_win)
         video_id_list.extend([clip["video_id"]] * n_win)
         video_path_map[clip["video_id"]] = clip["video_path"]
-
-        if idx % 10 == 0 or idx == total_videos:
-            tag = "cache" if rois.get("from_cache") else "extracted"
-            print(
-                f"  [{idx}/{total_videos}] {clip['video_id']} "
-                f"({tag}, {n_win} windows)"
-            )
 
     if not X_coh_list:
         raise RuntimeError("No usable multi-ROI windows extracted from dataset.")
@@ -1588,6 +1771,18 @@ def run_deepfake_detector(
 
     summary = {
         "subset_stats": subset_stats,
+        "usable_subset_stats": {
+            "num_videos": len(usable_ids),
+            "num_identity_components": len(remaining_components),
+            "videos_by_corpus": {
+                corpus: sum(
+                    clip["video_id"] in usable_ids
+                    and clip.get("corpus", DFD_CORPUS) == corpus
+                    for clip in selected_videos
+                )
+                for corpus in subset_stats["videos_by_corpus"]
+            },
+        },
         "skipped_videos": skipped_videos,
         "best_model": best_key,
         "best_video_roc_auc": best_res["video_roc_auc"],

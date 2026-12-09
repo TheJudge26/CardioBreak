@@ -48,10 +48,10 @@ Ground rules:
 | 2.2 SVM warning cleanup | Complete, including Starlette test-client warning cleanup |
 | 2.3 Camera/clip pipeline extraction | Complete; standalone detection badge remains optional |
 | 3.1 Multiplicative modulation | Implementation verified; real 36-clip benchmark pending data (Step 3.1.2 not complete) |
-| 3.2 Multi-harmonic Variant D | Implemented; 153 total / 47 UI tests including spectral, codec, live and resume checks; DFD research run pending data |
-| 3.3 Attack compression-survival sweep | Planned |
-| 4.1 Expanded identity clusters | Planned; requires additional corpus data |
-| 4.2 Spoof-aware defenses | Planned |
+| 3.2 Multi-harmonic Variant D | Implemented; real DFD research run pending data |
+| 3.3 Attack compression-survival sweep | Implemented and tested; real attacked-DFD sweep pending data |
+| 4.1 Expanded identity clusters | Multi-corpus loader/matching, pair-failure isolation, bootstrap metadata and `make bootstrap` implemented; real `>=20`-component run and revised CIs pending FF++ c23 data |
+| 4.2 Spoof-aware defenses | Implementation and synthetic verification complete; full real A-D research run pending retained cohort and mounted data |
 
 ## Phase 1: UI model fidelity, docs and presentation
 
@@ -148,7 +148,7 @@ until the corresponding evaluations have been run.
   seed/targets for both modes, and report paired successful counts and failures.
 - Keep results/outputs distinct and reject resuming one mode's results as another.
 - Verification: the pre-Variant-D baseline passed 146 tests with `PYTHONWARNINGS=error`;
-  the current suite passes 153 tests, including 47 UI tests, with
+  the suite at the Step 3.1 milestone passed 162 tests, including 47 UI tests, with
   `PYTHONWARNINGS=error` and zero failures, skips, or Python warnings.
   All 27 source/test Python files compile, `git diff --check`
   passes, and browser smoke checks confirm the Relative/additive control and API
@@ -180,18 +180,35 @@ sidebands without HRV, seeded HRV spectral bands, peak normalization, FFV1 pulse
 recovery in both modulation modes, live harmonic recovery, and D API configuration.
 The default offline runner adds D to legacy A–C
 results; explicit per-variant seeds preserve waveform/dither pixels when a
-resumed call processes D alone. `make test` passes 153 tests (47 UI) with
+resumed call processes D alone. At the Step 3.2 milestone, `make test` passed
+162 tests (47 UI) with
 `PYTHONWARNINGS=error` and zero failures, skips, or Python warnings. Native
 HTTP smoke verifies `/`, `/api/health`, D configuration in both modulation modes,
 and null unmeasured D metrics; the smoke server and temporary files are removed.
 
 ### 3.3 Compression-resilient pulse sweep
 
-- Add `evaluate_attack_under_compression(attacked_ffv1_path,
-  bitrates_kbps=(2000, 1000, 500), ...)` using the real H.264 encoder and
-  `_score_attacked_video_oof` with frozen clean detector folds.
-- Sweep amplitudes `{0.8, 1.2, 1.6, 2.2}` and report amplitude vs. PSNR vs.
-  pulse/detector survival, closing the attack ↔ compression benchmark loop.
+- `evaluate_attack_under_compression(attacked_ffv1_path,
+  bitrates_kbps=(2000, 1000, 500), ...)` uses the real H.264 encoder and
+  `_score_attacked_video_oof` with a supplied frozen clean detector fold.
+- It sweeps amplitudes `{0.8, 1.2, 1.6, 2.2}` and reports amplitude vs. attack
+  PSNR, FFV1-to-H.264 PSNR, measured bitrate, pulse survival, and detector
+  bypass survival. Results include both per-point records and an aggregated
+  `survival_curve`.
+- Input can be an amplitude mapping, ordered paths, or an amplitude-labelled
+  directory. Multi-amplitude single-path input is rejected. Temporary MP4s are
+  cleaned by default; `keep_encoded=True` requires an explicit output directory.
+- Programmatic use is preferred because the caller must supply the frozen fold
+  model or detector bundle/video ID. No real DFD result is claimed yet.
+
+Verification: focused synthetic tests cover the four-by-three grid, actual
+bundled-FFmpeg H.264 output, yuv420p telemetry, mocked pulse/detector survival,
+aggregate curves, validation, cleanup, and JSON-safe results. Step 3.3
+implementation verification passed the 162-test suite (47 UI) in 214.070 seconds
+with `PYTHONWARNINGS=error`
+and zero failures, skips, or Python warnings. All 27 Python files compile and
+`git diff --check` passes.
+Real attacked DFD compression-survival measurements remain pending data.
 
 ## Phase 4: Detector and counter-defense upgrades
 
@@ -201,11 +218,37 @@ that a particular confidence interval excludes zero; report actual estimates.
 
 ### 4.1 Expand identity clusters with DFD + full FF++ c23
 
-- Add a multi-corpus loader matching every fake strictly to its same-corpus real
-  source. Prefix identities (`dfd_06`, `ffpp_003`) before BFS component splitting.
-- Maintain UBFC separation and `split_by_connected_identities` for all evaluations.
-- Rerun 1,000-iteration component bootstrapping through
-  `compute_saved_milestone_bootstraps` and update REPORT with actual CIs/counts.
+- Implemented parser/loader matching DFD by target and scene and FF++ by its
+  target/source filename to the target's original video in the same corpus.
+  Corpus-prefixed identities (`dfd_06`, `ffpp_003`) and video IDs are applied
+  before matching and BFS component splitting.
+- Detector, frozen-fold attack, corneal/window sweep and top-level benchmark
+  runners accept an optional FF++ root. `make detector` and `make benchmark`
+  expose it as `FFPP_DATASET=<path>`; UBFC remains separate. c40/raw copies are
+  excluded when several FF++ compression levels are present. ROI directories
+  separate FF++ methods without altering portable cache schemas or DFD paths.
+  A requested corpus must contain its own matched real/fake cohort; c40-only
+  downloads cannot silently pass as c23. Combined detector and window sweeps
+  remove both pair members when either fails feature extraction.
+- Bootstrap output now includes usable video count, identity-component count and
+  corpus counts with the component-based metrics. Combined benchmarks enforce
+  at least 20 usable components unless a caller explicitly lowers the diagnostic
+  minimum. Saved attack provenance must match the frozen baseline; benchmark
+  intermediates and Make result files stay separate from DFD-only runs.
+- Synthetic tests verify parsing, exact corpus matching, ID namespaces, explicit
+  c23-root validation, pair removal on feature-extraction failure, frozen-fold
+  isolation and 1,000 valid M2/M3 bootstrap replicates from 20 synthetic components.
+  The shared Drive has DFD/cache assets but not FF++; local G: is unmounted. The
+  real run and CIs are pending a separate FF++ c23 dataset. Once available, use at
+  least 20 usable components and report observed CIs rather than assuming they
+  narrow or exclude zero.
+- Reproduce paired combined-cohort attacks and CIs with the same pair cap:
+  `make attack FFPP_DATASET="<c23 root>" MAX_PAIRS=80 MAX_CLIPS=36`, then
+  `make bootstrap FFPP_DATASET="<c23 root>" MAX_PAIRS=80`. Bootstrap rebuilds the
+  frozen clean fold and recomputes the M2/M3 component intervals only; it skips
+  corneal, H.264, window and UBFC sweeps.
+- FF++ IDs are sequence IDs. Verifying person-level disjointness for repeated
+  people across sequences additionally requires identity metadata.
 
 ### 4.2 Spoof-aware defenses
 
@@ -219,3 +262,29 @@ that a particular confidence interval excludes zero; report actual estimates.
   `forensics_benchmark.generate_benchmark_plots`.
 - Introduce additional feature/cache artifacts separately; do not mutate the
   existing three Drive cache schemas or the published portable model silently.
+
+Implementation status: `spoof_defense.py` extracts a non-skin perimeter control
+trace to its own cache (`SPOOF_DEFENSE_CACHE_VERSION = 1`) and adds ten features:
+skin/perimeter cardiac log-power ratio and coherence, hemoglobin-vector residual
+per skin ROI plus the mean, and fundamental/second-harmonic log-power ratio per
+ROI plus the mean. It aligns the extra features with the original M2-51 features.
+`evaluate_spoof_aware_models` fits the 51-feature baseline and 61-feature
+augmented detector on the same connected-identity folds; saved attacks are
+scored only on their held-out identities, replacing scores only for corresponding
+clean true-positive fakes. `run_spoof_aware_benchmark` verifies the frozen
+baseline signature, reports clean and A-D ROC curves, and exports
+`figures/fig6_defense_roc.png`. Missing/pruned attack files are recorded as
+skips. The existing RGB/ROI/landmark cache versions and portable DFD model are
+unchanged.
+
+Seven focused synthetic tests exercise the residual and harmonic features,
+perimeter extraction/cache behavior and cleanup, aligned feature windows,
+identity-disjoint A-D scoring, missing-artifact/provenance handling, and `fig6`
+export. The complete offline suite passes 171 tests with warnings treated as
+errors. Run `make attack MAX_PAIRS=80 MAX_CLIPS=36 KEEP_SAMPLE_VIDEOS=36
+PURGE_ATTACKS=False ATTACK_RESUME=False`, then `make defense MAX_PAIRS=80` (use
+the same optional `FFPP_DATASET` for both). The local G: mount is unavailable;
+the shared Drive currently exposes only three retained samples each for A-C
+and no Variant D folder. These are insufficient for the planned full real A-D
+cohort run; only report research measurements after generating/retaining the
+matched attack cohort and running the defense benchmark.

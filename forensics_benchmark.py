@@ -49,15 +49,18 @@ from rppg_core import (
 )
 from deepfake_detector import (
     COHERENCE_FEATURE_NAMES,
+    _complete_matched_video_ids,
     _extract_pair_fields,
     _find_connected_components,
     build_matched_dfd_pairs,
     discover_dfd_dataset,
+    discover_multicorpus_dataset,
     extract_video_window_features,
     get_multi_roi_cache_path,
     get_multi_roi_video_signals,
     load_multi_roi_cache,
     parse_video_identity_metadata,
+    roi_cache_dir_for_clip,
     train_and_evaluate_detector,
 )
 from pulse_attacker import (
@@ -465,10 +468,15 @@ def run_corneal_study(
     target_height: int | None = None,
     n_boot: int = 1000,
     seed: int = 42,
+    ffpp_dataset_root: str | Path | None = None,
 ) -> dict:
     """Run strictly time-boxed ~20-clip corneal specular feasibility experiment on compressed video."""
     print("Running corneal specular reflection study...")
-    clips = discover_dfd_dataset(dataset_root)
+    clips = (
+        discover_multicorpus_dataset(dataset_root, ffpp_dataset_root)
+        if ffpp_dataset_root
+        else discover_dfd_dataset(dataset_root)
+    )
     selected_videos, _ = build_matched_dfd_pairs(
         clips, max_pairs=max_pairs, n_splits=5, seed=seed
     )
@@ -1030,10 +1038,15 @@ def run_window_duration_sweep(
     target_height: int | None = 720,
     n_boot: int = 1000,
     seed: int = 42,
+    ffpp_dataset_root: str | Path | None = None,
 ) -> dict:
     """Compare 10s vs 30s analysis windows for latency, FFT resolution, stability, and ROC-AUC."""
     print("Running window duration sweep (10s vs 30s)...")
-    clips = discover_dfd_dataset(dataset_root)
+    clips = (
+        discover_multicorpus_dataset(dataset_root, ffpp_dataset_root)
+        if ffpp_dataset_root
+        else discover_dfd_dataset(dataset_root)
+    )
     selected_videos, _ = build_matched_dfd_pairs(
         clips, max_pairs=max_pairs, n_splits=n_splits, seed=seed
     )
@@ -1045,7 +1058,7 @@ def run_window_duration_sweep(
             rois = get_multi_roi_video_signals(
                 clip["video_path"],
                 model_path=model_path,
-                cache_dir=cache_dir,
+                cache_dir=roi_cache_dir_for_clip(cache_dir, clip),
                 max_seconds=max_seconds,
                 target_height=target_height,
             )
@@ -1062,6 +1075,7 @@ def run_window_duration_sweep(
         step_sec = 5.0 if win_sec <= 15.0 else 10.0
         X_list, y_list, pair_list, vid_list = [], [], [], []
         within_video_coh_stds = []
+        features_by_video = {}
 
         for vid, rois in roi_by_vid.items():
             clip = meta_by_vid[vid]
@@ -1070,7 +1084,16 @@ def run_window_duration_sweep(
             )
             if len(x_c) == 0:
                 continue
-            x_full = np.hstack([x_c, x_p])
+            features_by_video[vid] = np.hstack([x_c, x_p])
+
+        usable_ids = (
+            _complete_matched_video_ids(selected_videos, features_by_video)
+            if ffpp_dataset_root else set(features_by_video)
+        )
+        for vid, x_full in features_by_video.items():
+            if vid not in usable_ids:
+                continue
+            clip = meta_by_vid[vid]
             X_list.append(x_full)
             y_list.append(np.full(len(x_full), int(clip["label"]), dtype=np.int64))
             pair_meta = {
@@ -1385,6 +1408,11 @@ def compute_saved_milestone_bootstraps(
     video_meta = detector_bundle["video_meta"]
     parsed_pairs = [_extract_pair_fields(video_meta[v["video_id"]], i) for i, v in enumerate(clean_vpreds)]
     _, comp_ids = _find_connected_components(parsed_pairs)
+    component_count = int(len(np.unique(comp_ids)))
+    corpus_counts = defaultdict(int)
+    for video in clean_vpreds:
+        meta = video_meta[video["video_id"]]
+        corpus_counts[str(meta.get("corpus", "DFD"))] += 1
 
     clean_items = [
         {
@@ -1419,11 +1447,31 @@ def compute_saved_milestone_bootstraps(
     attack_file = Path(attack_results_path)
     if attack_file.is_file():
         saved_attack = json.loads(attack_file.read_text(encoding="utf-8"))
+        expected_signature = detector_bundle.get("baseline_signature")
+        saved_signature = saved_attack.get("baseline_signature")
+        combined_corpora = len(corpus_counts) > 1
+        if saved_attack.get("variants") and (
+            (expected_signature is not None and saved_signature is not None and saved_signature != expected_signature)
+            or (combined_corpora and (expected_signature is None or saved_signature != expected_signature))
+        ):
+            raise ValueError(
+                "Saved attacks belong to a different detector baseline. Rerun the attacks "
+                "with this corpus selection and frozen folds before computing paired CIs."
+            )
+        clean_by_vid = {item["video_id"]: item for item in clean_items}
         for v_name, v_data in saved_attack.get("variants", {}).items():
             clips_list = v_data.get("clips", [])
             if not clips_list:
                 continue
+            for attack in clips_list:
+                clean = clean_by_vid.get(attack["video_id"])
+                if clean is None or clean["true_label"] != 1 or clean["pred_label"] != 1:
+                    raise ValueError(f"Saved attack is not a clean true-positive in this baseline: {attack['video_id']}")
+                if not np.isclose(float(attack.get("clean_prob", np.nan)), clean["mean_prob"], rtol=0, atol=1e-8):
+                    raise ValueError(f"Saved attack clean probability differs from this baseline: {attack['video_id']}")
             atk_by_vid = {c["video_id"]: c for c in clips_list}
+            if len(atk_by_vid) != len(clips_list):
+                raise ValueError(f"Duplicate attacked video IDs in {v_name}")
             joint_items = []
             for item in clean_items:
                 vid_id = item["video_id"]
@@ -1467,6 +1515,8 @@ def compute_saved_milestone_bootstraps(
                 seed=seed,
             )
             attack_boot[v_name] = {
+                "num_attacked": len(tp_items),
+                "num_attacked_components": len({it["component_id"] for it in tp_items}),
                 "attacked_roc_auc_ci": atk_auc_ci,
                 "auc_drop_ci": drop_ci,
                 "bypass_rate_ci": bypass_ci,
@@ -1474,7 +1524,13 @@ def compute_saved_milestone_bootstraps(
             }
 
     return {
-        "m2": {"video_roc_auc_ci": detector_auc_ci, "video_accuracy_ci": detector_acc_ci},
+        "m2": {
+            "num_videos": len(clean_vpreds),
+            "num_identity_components": component_count,
+            "videos_by_corpus": dict(sorted(corpus_counts.items())),
+            "video_roc_auc_ci": detector_auc_ci,
+            "video_accuracy_ci": detector_acc_ci,
+        },
         "m3": attack_boot,
     }
 
@@ -1647,6 +1703,68 @@ def generate_benchmark_plots(
         plt.close(fig)
         saved_paths["m4_window_corneal"] = str(out_p)
 
+    # 6. Spoof-aware counter-defense ROC (published M2 baseline vs. augmented).
+    defense = summary.get("spoof_defense", {})
+    clean_curves = defense.get("clean", {})
+    attack_curves = defense.get("attacked", {})
+    if "baseline" in clean_curves and "spoof_aware" in clean_curves:
+        fig, axes = plt.subplots(1, 2, figsize=(12.0, 5.0))
+        for model_key, label, color, style in (
+            ("baseline", "M2 51 features", "#2563EB", "--"),
+            ("spoof_aware", "M2 + spoof-aware features", "#DC2626", "-"),
+        ):
+            roc = clean_curves[model_key]
+            axes[0].plot(roc["fpr"], roc["tpr"], linestyle=style, color=color,
+                         linewidth=2.0, label=f"{label} (AUC={roc['roc_auc']:.3f})")
+        axes[0].plot([0, 1], [0, 1], color="#64748B", linestyle=":", linewidth=1.0)
+        axes[0].set_title(f"Clean clips (n={defense.get('num_clean_videos', 0)})")
+        axes[0].set_xlabel("False-positive rate")
+        axes[0].set_ylabel("True-positive rate")
+        axes[0].legend(frameon=False, fontsize=8)
+        axes[0].grid(alpha=0.25)
+
+        palette = {
+            "variant_a": "#2563EB", "variant_b": "#EA580C",
+            "variant_c": "#16A34A", "variant_d": "#7C3AED",
+        }
+        names = {
+            "variant_a": "Variant A", "variant_b": "Variant B",
+            "variant_c": "Variant C", "variant_d": "Variant D",
+        }
+        for variant in ("variant_a", "variant_b", "variant_c", "variant_d"):
+            curves = attack_curves.get(variant, {})
+            for model_key, suffix, style, alpha in (
+                ("baseline", "51f", "--", 0.65),
+                ("spoof_aware", "def", "-", 1.0),
+            ):
+                roc = curves.get(model_key)
+                if not roc or not roc.get("num_attacked", 0):
+                    continue
+                axes[1].plot(
+                    roc["fpr"], roc["tpr"], linestyle=style,
+                    color=palette[variant], alpha=alpha, linewidth=1.8,
+                    label=f"{names[variant]} {suffix} (AUC={roc['roc_auc']:.3f}, n={roc['num_attacked']})",
+                )
+        axes[1].plot([0, 1], [0, 1], color="#64748B", linestyle=":", linewidth=1.0)
+        axes[1].set_title("Attacked clips (A–D; dotted = baseline, solid = augmented)")
+        axes[1].set_xlabel("False-positive rate")
+        axes[1].set_ylabel("True-positive rate")
+        roc_handles, roc_labels = axes[1].get_legend_handles_labels()
+        if roc_handles:
+            axes[1].legend(frameon=False, fontsize=7)
+        else:
+            axes[1].text(
+                0.5, 0.5, "No retained A–D attack scores",
+                transform=axes[1].transAxes, ha="center", va="center",
+            )
+        axes[1].grid(alpha=0.25)
+        fig.suptitle("Spoof-Aware Counter-Defense: Identity-Disjoint ROC")
+        fig.tight_layout()
+        out_p = fig_dir / "fig6_defense_roc.png"
+        fig.savefig(out_p, dpi=200)
+        plt.close(fig)
+        saved_paths["spoof_defense_roc"] = str(out_p)
+
     return saved_paths
 
 
@@ -1691,11 +1809,19 @@ def run_forensics_benchmark(
     resume: bool = True,
     n_boot: int = 1000,
     seed: int = 42,
+    ffpp_dataset_root: str | Path | None = None,
+    min_identity_components: int | None = None,
 ) -> dict:
-    """Execute corneal study, compression/window sweeps, bootstrapping & plotting."""
+    """Execute benchmark stages on DFD, optionally combined with FF++ c23.
+
+    Combined runs require 20 usable components by default. Their intermediate
+    results live below a corpus/baseline-specific directory to avoid resuming
+    metrics fitted with the former DFD-only folds.
+    """
     print("Running forensics benchmark suite...")
-    bench_root = Path(benchmark_cache_dir)
-    bench_root.mkdir(parents=True, exist_ok=True)
+    minimum = min_identity_components if min_identity_components is not None else (20 if ffpp_dataset_root else 2)
+    if isinstance(minimum, bool) or not isinstance(minimum, int) or minimum < 2:
+        raise ValueError("min_identity_components must be an integer >= 2")
 
     detector_bundle = _fit_frozen_detector_folds(
         dataset_root=dataset_root,
@@ -1708,7 +1834,20 @@ def run_forensics_benchmark(
         n_splits=5,
         target_height=720,
         seed=seed,
+        ffpp_dataset_root=str(ffpp_dataset_root) if ffpp_dataset_root is not None else None,
     )
+
+    usable_meta = [detector_bundle["video_meta"][video["video_id"]] for video in detector_bundle["clean_video_predictions"]]
+    components, _ = _find_connected_components([_extract_pair_fields(meta, i) for i, meta in enumerate(usable_meta)])
+    if len(components) < minimum:
+        raise RuntimeError(
+            f"Only {len(components)} usable identity components remain; this run requires {minimum}. "
+            "Supply more independent matched clips or explicitly lower min_identity_components for a diagnostic run."
+        )
+    bench_root = Path(benchmark_cache_dir)
+    if ffpp_dataset_root:
+        bench_root /= Path("dfd_ffpp") / detector_bundle["baseline_signature"][:16]
+    bench_root.mkdir(parents=True, exist_ok=True)
 
     bootstraps = compute_saved_milestone_bootstraps(
         detector_bundle=detector_bundle,
@@ -1739,6 +1878,7 @@ def run_forensics_benchmark(
                 max_pairs=corneal_max_pairs,
                 n_boot=n_boot,
                 seed=seed,
+                ffpp_dataset_root=ffpp_dataset_root,
             )
         )
 
@@ -1795,6 +1935,7 @@ def run_forensics_benchmark(
                 max_seconds=35.0,
                 n_boot=n_boot,
                 seed=seed,
+                ffpp_dataset_root=ffpp_dataset_root,
             )
         )
 
@@ -1827,10 +1968,16 @@ def run_forensics_benchmark(
 
     detector_saved = None
     detector_file = Path(detector_results_path)
-    if detector_file.is_file():
+    if detector_file.is_file() and not ffpp_dataset_root:
         detector_saved = json.loads(detector_file.read_text(encoding="utf-8"))
 
     summary = {
+        "detector_baseline": {
+            key: detector_bundle[key] for key in (
+                "baseline_signature", "clean_video_predictions", "video_meta",
+                "video_to_fold", "subset_stats", "skipped_videos",
+            ) if key in detector_bundle
+        },
         "bootstraps": bootstraps,
         "corneal_study": corneal_summary,
         "bitrate_sweep": bitrate_summary,

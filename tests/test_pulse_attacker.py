@@ -33,6 +33,7 @@ from pulse_attacker import (
     apply_tpdf_dithering,
     build_feathered_skin_alpha_maps,
     benchmark_modulation_modes,
+    evaluate_attack_under_compression,
     generate_variant_a,
     generate_variant_b,
     generate_variant_c,
@@ -670,6 +671,138 @@ class TestPulseAttackEvaluationPipeline(unittest.TestCase):
             self.assertEqual(set(fresh["variants"]), {"variant_a", "variant_b", "variant_c", "variant_d"})
             self.assertEqual(fresh["variants"]["variant_d"]["num_attacked"], 1)
             json.dumps(fresh, allow_nan=False)
+
+    def test_compression_survival_sweep_records_psnr_bitrate_and_cleans_mp4s(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            attacks = {}
+            for amplitude in (0.8, 1.2, 1.6, 2.2):
+                path = root / f"amplitude_{str(amplitude).replace('.', 'p')}.mkv"
+                path.write_bytes(b"ffv1")
+                attacks[amplitude] = {
+                    "path": str(path),
+                    "mean_psnr_db": 54.0 - amplitude,
+                    "video_id": "fake1",
+                }
+
+            def fake_encode(source, output, *, bitrate_kbps, **kwargs):
+                Path(output).parent.mkdir(parents=True, exist_ok=True)
+                Path(output).write_bytes(b"mp4" + bytes([bitrate_kbps % 251]))
+                return {"output_path": str(output), "size_bytes": Path(output).stat().st_size}
+
+            def fake_score(path, **kwargs):
+                bitrate = int(Path(path).stem.rsplit("_", 1)[-1].removesuffix("k"))
+                return {
+                    "mean_prob": 0.4 if bitrate >= 1000 else 0.7,
+                    "pred_label": 0 if bitrate >= 1000 else 1,
+                    "bypassed": bitrate >= 1000,
+                    "num_windows": 2,
+                }
+
+            with patch("forensics_benchmark.reencode_h264_bitrate", side_effect=fake_encode) as encoding, patch(
+                "pulse_attacker._score_attacked_video_oof", side_effect=fake_score
+            ) as scoring, patch("pulse_attacker._video_pair_psnr", return_value=41.5), patch(
+                "pulse_attacker._video_duration_seconds", return_value=2.0
+            ):
+                result_path = root / "compression.json"
+                result = evaluate_attack_under_compression(
+                    attacks,
+                    bitrates_kbps=(2000, 1000, 500),
+                    amplitudes=(0.8, 1.2, 1.6, 2.2),
+                    fold_model=object(),
+                    model_path=str(root / "model.task"),
+                    cache_dir=root / "roi_cache",
+                    results_path=result_path,
+                )
+
+            self.assertEqual(encoding.call_count, 12)
+            self.assertEqual(scoring.call_count, 12)
+            self.assertEqual(len(result["results"]), 12)
+            self.assertAlmostEqual(result["survival_curve"]["0.8"]["2000"]["detector_survival_rate"], 1.0)
+            self.assertIsNone(result["survival_curve"]["0.8"]["2000"]["pulse_survival_rate"])
+            self.assertAlmostEqual(result["survival_curve"]["0.8"]["500"]["detector_survival_rate"], 0.0)
+            self.assertEqual(result["evaluation_mode"], "frozen_oof")
+            for amplitude in (0.8, 1.2, 1.6, 2.2):
+                curve = result["curves"][str(amplitude)]
+                self.assertAlmostEqual(curve["attack_psnr_db"], 54.0 - amplitude)
+                self.assertEqual(set(curve["bitrates"]), {"2000", "1000", "500"})
+                for row in curve["bitrates"].values():
+                    self.assertEqual(row["compression_psnr_db"], 41.5)
+                    self.assertEqual(row["file_bitrate_kbps"], 0.016)
+                    self.assertTrue(row["h264_survives"] == row["bypass_survives"])
+                    self.assertEqual(row["pixel_format"], "yuv420p")
+            self.assertEqual(list(root.rglob("*.mp4")), [])
+            self.assertTrue(result_path.is_file())
+            json.dumps(result, allow_nan=False)
+
+    def test_compression_sweep_rejects_ambiguous_single_clip_and_kept_output_without_dir(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "attack.mkv"
+            path.write_bytes(b"ffv1")
+            with self.assertRaisesRegex(ValueError, "multiple amplitudes"):
+                evaluate_attack_under_compression(
+                    path,
+                    fold_model=object(),
+                    amplitudes=(0.8, 1.2),
+                )
+            with self.assertRaisesRegex(ValueError, "output_dir"):
+                evaluate_attack_under_compression(
+                    path,
+                    fold_model=object(),
+                    amplitudes=(0.8,),
+                    keep_encoded=True,
+                )
+
+    def test_compression_sweep_uses_real_h264_and_reports_pulse_survival(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            writer_path = root / "attacked_source.mkv"
+            writer = cv2.VideoWriter(
+                str(writer_path), cv2.VideoWriter_fourcc(*"MJPG"), 30.0, (160, 120)
+            )
+            self.assertTrue(writer.isOpened())
+            try:
+                rng = np.random.default_rng(19)
+                for _ in range(30):
+                    writer.write(rng.integers(40, 220, size=(120, 160, 3), dtype=np.uint8))
+            finally:
+                writer.release()
+
+            attacks = {
+                amplitude: {
+                    "path": str(writer_path),
+                    "mean_psnr_db": 54.0,
+                    "video_id": "fake1",
+                    "target_bpm": 75.0,
+                }
+                for amplitude in (0.8, 1.2)
+            }
+            with patch(
+                "pulse_attacker._score_attacked_video_oof",
+                return_value={"mean_prob": 0.3, "pred_label": 0, "bypassed": True, "num_windows": 1},
+            ), patch("pulse_attacker._recover_compressed_pulse_bpm", return_value=74.0):
+                result = evaluate_attack_under_compression(
+                    attacks,
+                    bitrates_kbps=(200, 100),
+                    amplitudes=(0.8, 1.2),
+                    fold_model=object(),
+                    model_path=str(root / "model.task"),
+                    max_seconds=1.0,
+                    target_height=120,
+                    pulse_tolerance_bpm=3.0,
+                )
+
+            self.assertEqual(len(result["results"]), 4)
+            for row in result["results"]:
+                self.assertEqual(row["codec"], "h264")
+                self.assertEqual(row["pixel_format"], "yuv420p")
+                self.assertGreater(row["encoded_size_bytes"], 0)
+                self.assertGreater(row["file_bitrate_kbps"], 0)
+                self.assertEqual(row["recovered_bpm"], 74.0)
+                self.assertEqual(row["pulse_survives"], True)
+                self.assertEqual(row["bypass_survives"], True)
+                self.assertIsNotNone(row["compression_psnr_db"])
+            self.assertEqual(list(root.glob("*.mp4")), [])
 
     def test_run_pulse_attack_quantifies_bypass_and_auc_drop(self):
         with tempfile.TemporaryDirectory() as tmpdir:

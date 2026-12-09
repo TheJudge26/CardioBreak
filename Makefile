@@ -12,7 +12,7 @@
 #   make demo       -> Stream attacked deepfake playlist with < Prev / Next >
 #   make results    -> Print saved Colab metrics cleanly in the terminal
 #   make figures    -> Open the 5 saved PNG charts in File Explorer
-#   make test       -> Run all 153 offline tests (ResourceWarning/FutureWarning = error)
+#   make test       -> Run all 171 offline tests (ResourceWarning/FutureWarning = error)
 #   make test-ui    -> Verify all 47 UI/API/pipeline tests (all Python warnings = error)
 #   make test-h264  -> Verify real H.264 playback, telemetry & temporary-file cleanup
 #
@@ -20,6 +20,9 @@
 #   make demo METHOD=chrom
 #   make attack MAX_CLIPS=10
 #   make ubfc DRIVE_DATA="H:/My Drive/CardioBreak_Data"
+#   make detector FFPP_DATASET="D:/datasets/faceforensics_c23" -> Combine both corpora
+#   make bootstrap FFPP_DATASET="D:/datasets/faceforensics_c23" -> Recompute CIs only
+#   make defense MAX_PAIRS=80 MAX_CLIPS=36 -> Compare M2 vs. spoof-aware A-D ROCs
 # ============================================================================
 
 # --- Environment & Path Configuration ---------------------------------------
@@ -40,17 +43,28 @@ WINDOW     ?= 10
 CLIP       ?= 6-gt
 MAX_PAIRS  ?= 80
 MAX_CLIPS  ?= 2
+KEEP_SAMPLE_VIDEOS ?= 3
+PURGE_ATTACKS ?= True
+ATTACK_RESUME ?= True
+FFPP_DATASET ?=
 UI_ARGS    ?=
 MODULATION ?= additive
 AMPLITUDE  ?= 0.8
 COMPARE_CLIPS ?= 36
-ATTACK_RESULTS = $(if $(filter additive,$(MODULATION)),cache/attack_results.json,cache/attack_results_$(MODULATION).json)
-ATTACK_CACHE = $(if $(filter additive,$(MODULATION)),$(DRIVE_DATA)/cache/m3_roi_signals_a08,cache/attack_roi_signals)
+FFPP_ARG = ffpp_dataset_root=$(if $(strip $(FFPP_DATASET)),r'$(FFPP_DATASET)',None)
+DETECTOR_RESULTS ?= $(if $(strip $(FFPP_DATASET)),cache/detector_results_dfd_ffpp.json,cache/detector_results.json)
+ATTACK_RESULTS ?= $(if $(strip $(FFPP_DATASET)),cache/attack_results_dfd_ffpp_$(MODULATION).json,$(if $(filter additive,$(MODULATION)),cache/attack_results.json,cache/attack_results_$(MODULATION).json))
+ATTACK_CACHE ?= $(if $(strip $(FFPP_DATASET)),cache/attack_roi_signals_dfd_ffpp,$(if $(filter additive,$(MODULATION)),$(DRIVE_DATA)/cache/m3_roi_signals_a08,cache/attack_roi_signals))
+BENCHMARK_CACHE ?= $(if $(strip $(FFPP_DATASET)),cache/benchmark_dfd_ffpp,cache/benchmark)
+BENCHMARK_RESULTS ?= $(if $(strip $(FFPP_DATASET)),cache/benchmark_results_dfd_ffpp.json,cache/benchmark_results.json)
+BENCHMARK_ATTACK_RESULTS ?= $(if $(strip $(FFPP_DATASET)),$(ATTACK_RESULTS),$(DRIVE_DATA)/cache/m3_results.json)
+BOOTSTRAP_RESULTS ?= $(if $(strip $(FFPP_DATASET)),cache/bootstrap_results_dfd_ffpp.json,cache/bootstrap_results.json)
+SPOOF_DEFENSE_RESULTS ?= $(if $(strip $(FFPP_DATASET)),cache/spoof_defense_results_dfd_ffpp.json,cache/spoof_defense_results.json)
 
 # Set `make` with no arguments to show the help menu instead of running heavy code.
 .DEFAULT_GOAL := help
 
-.PHONY: help check-drive prepare ui webcam demo compare ubfc rppg-clip detector attack attack-compare benchmark \
+.PHONY: help check-drive prepare ui webcam demo compare ubfc rppg-clip detector attack attack-compare benchmark bootstrap defense \
         results figures test test-ui test-fast test-h264 clean
 
 # ----------------------------------------------------------------------------
@@ -73,13 +87,16 @@ help:
 	@echo "  make ubfc        Run 8-subject UBFC heart-rate check using cached RGB signals"
 	@echo "  make rppg-clip   Run single-clip UBFC check on CLIP=$(CLIP) (RGB cache first)"
 	@echo "  make detector    Run deepfake detector using cached Drive ROI signals"
+	@echo "                   Optional: FFPP_DATASET=<c23 root> for DFD + FF++ evaluation"
 	@echo "  make attack      Run quick adversarial pulse attack on MAX_CLIPS=$(MAX_CLIPS) clips"
 	@echo "                   MODULATION=additive or multiplicative; AMPLITUDE=$(AMPLITUDE)"
 	@echo "  make attack-compare  Compare modulation modes on COMPARE_CLIPS=$(COMPARE_CLIPS) TP fakes"
 	@echo "  make benchmark   Run full stress-test benchmark pipeline (corneal/bitrate/window)"
-	@echo "  make test        Run all 153 offline tests (ResourceWarning/FutureWarning = error)"
+	@echo "  make bootstrap   Recompute 1,000 component-bootstrap CIs without stress sweeps"
+	@echo "  make defense     Compare frozen M2 vs. spoof-aware features on clean/A-D clips"
+	@echo "  make test        Run all 171 offline tests (ResourceWarning/FutureWarning = error)"
 	@echo "  make test-ui     Run all 47 UI, API and frame pipeline tests (warnings = error)"
-	@echo "  make test-fast   Run the 13 fast benchmark + demo UI tests (~20s)"
+	@echo "  make test-fast   Run the 16 benchmark + demo viewer tests"
 	@echo "  make test-h264   Run 6 focused H.264 playback, telemetry and cleanup checks"
 	@echo "  make clean       Remove local __pycache__ and temporary local cache files"
 	@echo ""
@@ -169,32 +186,45 @@ rppg-clip: check-drive
 # reduced calibration folds or the logistic fallback on tiny training splits.
 # Reuses cached ROI signals from Drive and writes output to cache/detector_results.json.
 detector: check-drive
-	"$(PYTHON)" -c "from deepfake_detector import run_deepfake_detector; run_deepfake_detector(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', model_path=r'$(MODEL)', cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', results_path='cache/detector_results.json', max_pairs=$(MAX_PAIRS))"
+	"$(PYTHON)" -c "from deepfake_detector import run_deepfake_detector; run_deepfake_detector(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', model_path=r'$(MODEL)', cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', results_path=r'$(DETECTOR_RESULTS)', max_pairs=$(MAX_PAIRS), $(FFPP_ARG))"
 
 # Step 3: Injects synthetic pulses (Variants A, B, C, D) into true-positive
 # deepfake clips and measures how well they bypass the Step 2 detector.
 # Defaults to MAX_CLIPS=2 for quick testing; run `make attack MAX_CLIPS=36` for full run.
 # Multiplicative runs use separate outputs/ROI caches and a separate result JSON.
 attack: check-drive
-	"$(PYTHON)" -c "from pulse_attacker import run_pulse_attack; run_pulse_attack(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', model_path=r'$(MODEL)', detector_cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', injected_output_dir='data/injected_samples', attack_cache_dir=r'$(ATTACK_CACHE)', results_path=r'$(ATTACK_RESULTS)', max_clips=$(MAX_CLIPS), amplitude=$(AMPLITUDE), modulation_mode='$(MODULATION)')"
+	"$(PYTHON)" -c "from pulse_attacker import run_pulse_attack; run_pulse_attack(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', model_path=r'$(MODEL)', detector_cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', injected_output_dir='data/injected_samples', attack_cache_dir=r'$(ATTACK_CACHE)', results_path=r'$(ATTACK_RESULTS)', detector_max_pairs=$(MAX_PAIRS), max_clips=$(MAX_CLIPS), keep_sample_videos=$(KEEP_SAMPLE_VIDEOS), purge_after_eval=$(PURGE_ATTACKS), resume=$(ATTACK_RESUME), amplitude=$(AMPLITUDE), modulation_mode='$(MODULATION)', $(FFPP_ARG))"
 
 # Uses one frozen identity-disjoint detector baseline and identical random seeds.
 # Reports bypass/AUC/PSNR on the common successful clips, with actual sample counts.
 # Writes new local per-mode/comparison JSONs; temporary FFV1 videos are purged.
 attack-compare: check-drive
-	"$(PYTHON)" -c "import json; from pulse_attacker import benchmark_modulation_modes; result = benchmark_modulation_modes(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', model_path=r'$(MODEL)', detector_cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', max_clips=$(COMPARE_CLIPS), amplitude=$(AMPLITUDE), detector_max_pairs=$(MAX_PAIRS)); print(json.dumps(result['comparison'], indent=2))"
+	"$(PYTHON)" -c "import json; from pulse_attacker import benchmark_modulation_modes; result = benchmark_modulation_modes(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', model_path=r'$(MODEL)', detector_cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', max_clips=$(COMPARE_CLIPS), amplitude=$(AMPLITUDE), detector_max_pairs=$(MAX_PAIRS), $(FFPP_ARG)); print(json.dumps(result['comparison'], indent=2))"
 
 # Step 4: Runs the full forensics benchmark locally (corneal study, H.264
 # compression sweep, 10s vs 30s window sweep, UBFC CIs, and PNG plots).
 # Reads cached Drive results/signals where available and writes locally to cache/ and figures/.
 benchmark: check-drive
-	"$(PYTHON)" -c "from forensics_benchmark import run_forensics_benchmark; run_forensics_benchmark(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', ubfc_root=r'$(DRIVE_DATA)/ubfc_rppg', model_path=r'$(MODEL)', ubfc_rgb_cache_dir=r'$(DRIVE_DATA)/cache/rgb_signals', roi_cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', detector_results_path=r'$(DRIVE_DATA)/cache/m2_results.json', attack_results_path=r'$(DRIVE_DATA)/cache/m3_results.json', benchmark_cache_dir='cache/benchmark', results_path='cache/benchmark_results.json', figures_dir='figures')"
+	"$(PYTHON)" -c "from forensics_benchmark import run_forensics_benchmark; run_forensics_benchmark(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', ubfc_root=r'$(DRIVE_DATA)/ubfc_rppg', model_path=r'$(MODEL)', ubfc_rgb_cache_dir=r'$(DRIVE_DATA)/cache/rgb_signals', roi_cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', detector_results_path=r'$(DRIVE_DATA)/cache/m2_results.json', attack_results_path=r'$(BENCHMARK_ATTACK_RESULTS)', benchmark_cache_dir=r'$(BENCHMARK_CACHE)', results_path=r'$(BENCHMARK_RESULTS)', detector_max_pairs=$(MAX_PAIRS), figures_dir='figures', $(FFPP_ARG))"
+
+# Step 4.1: Rebuild the same clean OOF baseline and paired 95% CIs only.
+# Combined runs require >=20 usable matched components. Results are separate
+# from the full benchmark; this does not rerun UBFC, corneal or codec sweeps.
+bootstrap: check-drive
+	"$(PYTHON)" -c "import json; from forensics_benchmark import run_forensics_benchmark; res = run_forensics_benchmark(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', model_path=r'$(MODEL)', roi_cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', attack_results_path=r'$(BENCHMARK_ATTACK_RESULTS)', benchmark_cache_dir=r'$(BENCHMARK_CACHE)', results_path=r'$(BOOTSTRAP_RESULTS)', detector_max_pairs=$(MAX_PAIRS), figures_dir='figures', run_corneal=False, run_bitrate=False, run_window=False, run_ubfc=False, n_boot=1000, $(FFPP_ARG)); print(json.dumps(res['bootstraps'], indent=2))"
+
+# Step 4.2: Compare 51-feature baseline and spoof-aware detector on clean and
+# retained attacked Variants A-D. Run `make attack MAX_CLIPS=36 KEEP_SAMPLE_VIDEOS=36
+# PURGE_ATTACKS=False ATTACK_RESUME=False` first (same MAX_PAIRS/FFPP_DATASET);
+# rerun with ATTACK_RESUME=False if older result JSONs have no retained paths.
+defense: check-drive
+	"$(PYTHON)" -c "import json; from spoof_defense import run_spoof_aware_benchmark; result = run_spoof_aware_benchmark(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', model_path=r'$(MODEL)', roi_cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', attack_results_path=r'$(ATTACK_RESULTS)', results_path=r'$(SPOOF_DEFENSE_RESULTS)', figures_dir='figures', max_pairs=$(MAX_PAIRS), ffpp_dataset_root=$(if $(strip $(FFPP_DATASET)),r'$(FFPP_DATASET)',None)); print(json.dumps({'clean': result['clean'], 'attacked': result['attacked'], 'figure': result['figure']}, indent=2))"
 
 # ----------------------------------------------------------------------------
 # 5. TESTING & MAINTENANCE
 # ----------------------------------------------------------------------------
 
-# Runs all 153 offline unit and integration tests (no datasets or camera needed).
+# Runs all 171 offline unit and integration tests (no datasets or camera needed).
 # Treats ResourceWarning and FutureWarning as errors to catch unclosed resources
 # and deprecated APIs such as SVC(probability=True).
 test:
@@ -205,7 +235,7 @@ test:
 test-ui:
 	"$(PYTHON)" -W error -m unittest tests.test_ui -v
 
-# Quick test suite: runs only the 13 benchmark + live demo UI tests (~20s).
+# Focused suite: runs the 16 benchmark, corpus evaluation and demo viewer tests.
 test-fast:
 	"$(PYTHON)" -W error::ResourceWarning -m unittest tests/test_forensics_benchmark.py -v
 
