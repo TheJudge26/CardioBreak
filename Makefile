@@ -12,7 +12,7 @@
 #   make demo       -> Stream attacked deepfake playlist with < Prev / Next >
 #   make results    -> Print saved Colab metrics cleanly in the terminal
 #   make figures    -> Open the 5 saved PNG charts in File Explorer
-#   make test       -> Run all 173 offline tests (ResourceWarning/FutureWarning = error)
+#   make test       -> Run all 175 offline tests (ResourceWarning/FutureWarning = error)
 #   make test-ui    -> Verify all 47 UI/API/pipeline tests (all Python warnings = error)
 #   make test-h264  -> Verify real H.264 playback, telemetry & temporary-file cleanup
 #
@@ -22,7 +22,7 @@
 #   make ubfc DRIVE_DATA="H:/My Drive/CardioBreak_Data"
 #   make detector FFPP_DATASET="D:/datasets/faceforensics_c23" -> Combine both corpora
 #   make bootstrap FFPP_DATASET="D:/datasets/faceforensics_c23" -> Recompute CIs only
-#   make defense MAX_PAIRS=80 MAX_CLIPS=36 -> Compare M2 vs. spoof-aware A-D ROCs
+#   make defense MAX_PAIRS=80 -> Compare M2 vs. spoof-aware ROCs from saved A-D attacks
 # ============================================================================
 
 # --- Environment & Path Configuration ---------------------------------------
@@ -62,6 +62,7 @@ BOOTSTRAP_RESULTS ?= $(if $(strip $(FFPP_DATASET)),cache/bootstrap_results_dfd_f
 SPOOF_DEFENSE_RESULTS ?= $(if $(strip $(FFPP_DATASET)),cache/spoof_defense_results_dfd_ffpp.json,cache/spoof_defense_results.json)
 # Optional aligned feature archives let defense run after temporary FFV1 cleanup.
 DEFENSE_FEATURES ?=
+DEFENSE_BOOTSTRAPS ?= 1000
 
 # Set `make` with no arguments to show the help menu instead of running heavy code.
 .DEFAULT_GOAL := help
@@ -96,8 +97,9 @@ help:
 	@echo "  make attack-compare  Compare modulation modes on COMPARE_CLIPS=$(COMPARE_CLIPS) TP fakes"
 	@echo "  make benchmark   Run full stress-test benchmark pipeline (corneal/bitrate/window)"
 	@echo "  make bootstrap   Recompute 1,000 component-bootstrap CIs without stress sweeps"
-	@echo "  make defense     Compare frozen M2 vs. spoof-aware features on clean/A-D clips"
-	@echo "  make test        Run all 173 offline tests (ResourceWarning/FutureWarning = error)"
+	@echo "  make defense     Compare 51 vs. 61 features on identical clean/A-D cohorts"
+	@echo "                   Paired identity-component CIs: DEFENSE_BOOTSTRAPS=$(DEFENSE_BOOTSTRAPS)"
+	@echo "  make test        Run all 175 offline tests (ResourceWarning/FutureWarning = error)"
 	@echo "  make test-ui     Run all 47 UI, API and frame pipeline tests (warnings = error)"
 	@echo "  make test-fast   Run the 16 benchmark + demo viewer tests"
 	@echo "  make test-h264   Run 6 focused H.264 playback, telemetry and cleanup checks"
@@ -224,14 +226,15 @@ bootstrap: check-drive
 # rerun with ATTACK_RESUME=False if older result JSONs have no retained paths.
 # Alternatively set DEFENSE_FEATURES=cache/spoof_defense/attack_features on attack
 # to archive aligned windows and keep only the default sample videos.
+# Paired AUC gains resample whole identity components with fixed OOF predictions.
 defense: check-drive
-	"$(PYTHON)" -c "import json; from spoof_defense import run_spoof_aware_benchmark; result = run_spoof_aware_benchmark(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', model_path=r'$(MODEL)', roi_cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', attack_results_path=r'$(ATTACK_RESULTS)', results_path=r'$(SPOOF_DEFENSE_RESULTS)', figures_dir='figures', max_pairs=$(MAX_PAIRS), ffpp_dataset_root=$(if $(strip $(FFPP_DATASET)),r'$(FFPP_DATASET)',None)); print(json.dumps({'clean': result['clean'], 'attacked': result['attacked'], 'figure': result['figure']}, indent=2))"
+	"$(PYTHON)" -c "import json; from spoof_defense import run_spoof_aware_benchmark; result = run_spoof_aware_benchmark(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', model_path=r'$(MODEL)', roi_cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', attack_results_path=r'$(ATTACK_RESULTS)', results_path=r'$(SPOOF_DEFENSE_RESULTS)', figures_dir='figures', max_pairs=$(MAX_PAIRS), n_boot=$(DEFENSE_BOOTSTRAPS), ffpp_dataset_root=$(if $(strip $(FFPP_DATASET)),r'$(FFPP_DATASET)',None)); print(json.dumps({'clean': result['clean'], 'attacked': result['attacked'], 'paired_auc_gain_bootstrap': result['paired_auc_gain_bootstrap'], 'figure': result['figure']}, indent=2))"
 
 # ----------------------------------------------------------------------------
 # 5. TESTING & MAINTENANCE
 # ----------------------------------------------------------------------------
 
-# Runs all 173 offline unit and integration tests (no datasets or camera needed).
+# Runs all 175 offline unit and integration tests (no datasets or camera needed).
 # Treats ResourceWarning and FutureWarning as errors to catch unclosed resources
 # and deprecated APIs such as SVC(probability=True).
 test:

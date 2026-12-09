@@ -77,7 +77,7 @@ The portable console model ([models/dfd_detector.json](models/dfd_detector.json)
 
 **Step 4.1 implementation:** The detector, frozen attack-fold builder, corneal/window sweeps, and benchmark runner accept an optional FF++ c23 root alongside DFD. FF++ target/source sequence IDs are matched only to the target's original FF++ video; DFD remains matched by target and scene. Corpus-prefixed IDs (`dfd_<id>`, `ffpp_<id>`) precede `split_by_connected_identities`. Combined benchmarks require 20 usable components by default, report actual cohort/corpus counts, isolate cached results by detector baseline, and reject saved attacks from different folds. A requested corpus must contain its own same-corpus matched clips; combined detector and window-sweep runs drop both pair members when either member fails feature extraction. FF++ IDs identify sequences; verifying repeated people across sequences would require person-identity metadata. The shared Drive contains DFD/UBFC and injected samples, but no FF++ c23 corpus, so real combined-cohort results and revised CIs remain **pending**.
 
-**Step 4.2 implementation (research evaluation pending):** `spoof_defense.py` adds a non-skin face-perimeter RGB control trace and ten separate features: skin/perimeter cardiac log-power ratio and coherence, hemoglobin-vector residuals per skin ROI and their mean, and second-harmonic/fundamental log-power ratios per skin ROI and their mean. Clean and attacked feature windows are aligned before fitting. The 51-feature baseline and 61-feature augmented logistic models use the same connected-identity train/test folds; retained attack scores replace clean scores only for corresponding held-out clean true-positive fakes. Clean and A–D cohort ROC curves are reported separately. This path does not modify the portable baseline model or existing RGB/ROI/landmark schemas; its additional perimeter cache is independently versioned at 1. Run `make attack MAX_PAIRS=80 MAX_CLIPS=36 KEEP_SAMPLE_VIDEOS=36 PURGE_ATTACKS=False`, followed by `make defense MAX_PAIRS=80` (use the same optional `FFPP_DATASET` for both), to write `figures/fig6_defense_roc.png`. No real detector gain or defense result is claimed until this run uses available real clips.
+**Step 4.2 counter-defense:** `spoof_defense.py` adds a face-perimeter RGB control trace and ten features for skin/control cardiac energy and coherence, residuals from the rigid injection vector, and second-harmonic power. The comparison fits 51-feature and 61-feature logistic models on identical usable clean windows with the original connected-identity folds, then evaluates held-out clean clips and A–D attacks. Section 6.8 describes the features and evaluation. The separate perimeter cache is version 1; the portable baseline model and existing RGB/ROI/landmark schemas are preserved.
 
 SVM reruns now use `StandardScaler` plus explicit `CalibratedClassifierCV(estimator=SVC(...), cv=3, method="sigmoid", ensemble=False)` for RBF and linear kernels, replacing the deprecated `probability=True` option. Calibration operates only on the outer connected-identity training fold. With two minority-class windows, calibration uses two folds; with one, that training fold uses the existing balanced logistic model (`C=0.2`) instead of attempting held-out calibration. An additive `fold_classifiers` result field records actual classifiers, calibration settings, and fallback reasons. Constructor inspection selects the supported `estimator`/`base_estimator` keyword and omits `ensemble` if unavailable. This changes future SVM calibration and may change its probabilities/metrics; the published logistic-regression results and portable model retain their existing values.
 
@@ -176,7 +176,7 @@ The offline injector and live `LivePulseInjector` share optional `modulation_mod
 
 Mode-specific outputs and ROI caches are separate. `make attack MODULATION=multiplicative` writes `cache/attack_results_multiplicative.json`; additive keeps `cache/attack_results.json`. Resume checks mode, amplitude, and clean AUC, treating legacy untagged results as additive. The paired runner starts fresh and writes local `cache/modulation_comparison.json`, `cache/modulation_comparison_additive.json`, and `cache/modulation_comparison_multiplicative.json`; temporary FFV1 videos are purged by default. RGB/ROI/landmark cache versions remain `3`/`2`/`1`, with the existing Drive `.npz` schemas.
 
-**Research status:** The new real 36-clip comparison has not run because the Drive and local DFD datasets are absent. Shaded-skin synthetic recovery and mocked paired-scoring tests verify software behavior only. Table 2 and Figure 3 retain the published additive measurements; no new bypass, AUC, or PSNR research results are claimed for multiplicative mode.
+**Research status:** The real additive-vs-multiplicative 36-clip comparison has not run. Step 4.2 staged local DFD videos and measured additive A–D attacks only. Shaded-skin synthetic recovery and mocked paired-scoring tests verify software behavior; no real multiplicative improvement is claimed. Table 2 and Figure 3 retain the published additive measurements.
 
 ### 6.6 Multi-Harmonic Arterial Waveform (Upgrade Step 3.2)
 
@@ -195,9 +195,13 @@ preserve both the waveform and TPDF stream when only D remains after resuming an
 A–C run. Tests compare fresh/resumed pixels and recover D's fundamental and
 second harmonic through lossless FFV1 and the live injector in both modulation modes.
 
-**Research status:** Implementation and synthetic verification are complete.
-No DFD bypass, ROC-AUC collapse, or PSNR estimate is published for D; its UI
-benchmark row displays **Pending run**, and Table 2/Figure 3 remain A–C results.
+**Research status:** The Step 4.2 run now measures D on all 36 original
+true-positive DFD fakes: `36.1%` bypass, full 122-clip attacked AUC `0.6062`
+(clean `0.6685`), and mean PSNR `54.36 dB` at amplitude `0.8`. This is a new
+run with no new D-specific bootstrap claim; Table 2/Figure 3 retain historical
+A–C results. The web console continues to read metrics from its prepared
+manifest. The separate 51-vs-61 feature comparison uses the matched cohort
+described in Section 6.8.
 
 ### 6.7 Compression-Resilient Pulse Sweep (Upgrade Step 3.3)
 
@@ -222,13 +226,96 @@ survival aggregation, validation, and cleanup. The DFD compression survival
 curve remains unmeasured until the source attacks and frozen folds are
 available; no new research number is added to the published tables.
 
+### 6.8 Spoof-Aware Counter-Defense (Upgrade Step 4.2)
+
+The augmented detector adds ten window features to M2's 51. A geometric ring
+outside the upper face oval, cut above the neck, supplies a control RGB trace.
+Skin/control log cardiac-power contrast and cardiac coherence measure whether
+the skin pulse differs unnaturally from its surroundings or bleeds across the
+matte boundary. This ring can include ears or other skin under head rotation;
+it is a geometric control, not a semantic non-skin guarantee.
+
+For each skin ROI, the hemoglobin-vector feature projects detrended cardiac-band
+RGB variation onto `(0.3, 1.0, 0.3)` and measures residual energy divided by total
+energy. A small residual indicates close alignment with the rigid additive
+injection vector, but physiological variation can also align with this vector.
+The second-harmonic feature is `log10((P(2*f0)+eps)/(P(f0)+eps))`, where `f0` is
+the cardiac-band spectral maximum. Its common RGB filter extends to `6.5 Hz`
+(or `0.45*fps`) so that `2*f0` survives above `90 BPM`. Residual and harmonic
+features each contribute three ROI values plus their mean, for ten additions.
+
+Both balanced logistic models (`C=0.2`) train on clean windows only. The
+same-cohort 51-feature refit uses the exact windows accepted for the 61-feature
+model; both retain the original frozen attack folds. Unusable skin/control
+windows and missing matched partners are excluded before either model fits.
+Each A–D ROC replaces only its usable attacked fake predictions and keeps
+the other clean predictions, including all real controls. AUC uses mean video
+probabilities; binary fake acceptance uses the existing window-majority vote
+at `0.50`, with mean-probability tie breaking.
+
+Paired 61-minus-51 AUC confidence intervals resample whole connected identity
+components with replacement (`1,000` draws, seed `42`, percentile `95%`). Every
+draw uses identical video indices for both models. The OOF models remain fixed
+during resampling, so these intervals describe cohort uncertainty rather than
+training variability. The five-component DFD sample remains a limitation.
+The [run record](docs/STEP_4_2_RUN.md) documents extraction settings, artifact
+provenance and reproduction commands.
+
+For the real run, all 160 selected Drive videos pass their recorded size and
+SHA-256 checks. The original 122-clip baseline reproduces AUC `0.6685483871`.
+Clean perimeter extraction yields 348 windows, and all 36 original attack
+targets complete A-D injection and feature archiving without failures. Requiring
+usable matched partners leaves 116 clean clips (58 real, 58 fake; 335 windows)
+and 35 attacked targets per variant. Both models use those identical inputs.
+The six clean exclusions and the corresponding single attack-target exclusion
+are recorded explicitly, so the refitted comparator's AUC should be compared
+with the 61-feature model on this cohort rather than directly with the original
+122-clip published value.
+
+### Table 3: Real Step 4.2 Defense Comparison (`n=116`, five identity components)
+
+| Input scenario | 51-feature AUC | 61-feature AUC | Paired AUC gain (95% CI) | Targeted fake acceptance, 51 → 61 |
+|---|---:|---:|---|---|
+| Clean | `0.6837` | `0.6959` | `+0.0122 [-0.0017, +0.0421]` | — |
+| Variant A | `0.6186` | `0.6213` | `+0.0027 [-0.0277, +0.0723]` | `37.1% → 40.0%` |
+| Variant B | `0.6085` | `0.6034` | `-0.0051 [-0.0292, +0.0384]` | `31.4% → 42.9%` |
+| Variant C | `0.6034` | `0.5910` | `-0.0125 [-0.0342, +0.0382]` | `40.0% → 45.7%` |
+| Variant D | `0.6115` | `0.6133` | `+0.0018 [-0.0169, +0.0542]` | `28.6% → 34.3%` |
+
+Fake acceptance is measured on the same 35 original-model TP targets in each
+scenario. It is not conditioned on being a clean TP of each refitted model.
+All 1,000 bootstrap replicates are valid for each scenario.
+
+**Finding: no demonstrated counter-defense gain.** Clean AUC rises by `0.0122`
+and accuracy rises from `62.9%` to `65.5%`, while clean false positives rise from
+`32.8%` to `37.9%`. Attack AUC changes are small and mixed; every paired 95% gain
+interval includes zero, and targeted fake acceptance rises for A-D. The new
+features are implemented and evaluated, but this clean-only training protocol
+does not establish improved spoof resistance. The five-component sample, the
+geometric perimeter control and evaluation at one additive amplitude limit
+generalization. No model was tuned using these held-out attack results.
+
+![Figure 6: Clean and A-D ROC comparison of 51-feature and 61-feature models on identical identity-disjoint DFD cohorts.](docs/figures/fig6_defense_roc.png)
+
+*Figure 6. Each attack scenario replaces 35 fake scores in the 116-clip matched
+cohort; other fake scores and all real controls remain clean. Dashed lines show
+the 51-feature refit; solid lines show the augmented model.*
+
+The [saved results](docs/results/step42_spoof_defense.json) include all clean and
+attacked predictions, ROC curves, intervals and exclusions. The
+[audit record](docs/results/step42_provenance.json) records the original frozen
+baseline, source fingerprints, feature-archive hashes, code/package versions,
+matched counts and train/test identity separation. Source SHA-256 checks and
+recomputed per-video AUCs all pass. Figure 6 is generated through
+`forensics_benchmark.generate_benchmark_plots`.
+
 ---
 
 ## 7. Limitations, Verification & Artifacts
 
 - **Finite connected-component sample size (`n = 5` components across `122` clips):** Because DFD clips form dense actor-swap graphs grouped into `5` identity-disjoint folds, `1,000`-iteration component-level bootstrap `95%` confidence intervals are wide (e.g. M3 AUC-drop CIs span zero despite consistent point drops across all three variants).
 - **Sub-sweep sample caps:** M4 bitrate (`n = 24`) and DFD window (`n = 25`) sweeps were sized to remain CPU/Colab-feasible.
-- **Automated Verification (`tests/`):** The current suite passes `173` offline unit and integration tests covering signal processing, DFD/FF++ parsing and corpus-isolated identity splits, SVM calibration, portable cache/model behavior, additive/multiplicative modulation, Variant D, compression-survival H.264 telemetry and cleanup, spoof-defense feature/evaluation logic, bootstrapping, figure generation, the OpenCV viewer, and the Live Forensic Lab (`make test`). Both `ResourceWarning` and `FutureWarning` are errors. `make test-ui` runs all `47` UI checks; `make test-h264` runs the `6` focused compression checks with bundled FFmpeg.
+- **Automated Verification (`tests/`):** The current suite passes `175` offline unit and integration tests covering signal processing, DFD/FF++ parsing and corpus-isolated identity splits, SVM calibration, portable cache/model behavior, additive/multiplicative modulation, Variant D, compression-survival H.264 telemetry and cleanup, spoof-defense feature/evaluation logic, paired component bootstrapping, figure generation, the OpenCV viewer, and the Live Forensic Lab (`make test`). The verified run sets `PYTHONWARNINGS=error` and completes in `784.451 s` with zero failures, skips or Python warnings. `make test-ui` runs all `47` UI checks; `make test-h264` runs the `6` focused compression checks with bundled FFmpeg.
 - **Step 1.2 Verification:** All `118` tests pass on the project's Python `3.12` environment with no failures or skips under `-W error::ResourceWarning`. Portable probabilities match scikit-learn to `1e-10`; uploaded/prepared clips and both attack sides exercise trained scoring. Syntax compilation, `git diff --check`, model-pack preparation, and HTTP checks for `/` and `/api/health` pass. Browser checks confirm model selection and gate labels in Acts 2–3 with no console errors. The test run still emits the scikit-learn `SVC(probability=True)` FutureWarning and a Starlette/httpx deprecation warning; warning cleanup remains pending in Phase 2.
 - **Step 1.3 Verification:** `make test` passes all `123` tests with zero failures or skips under Python `3.12` and `-W error::ResourceWarning`; `make test-h264` passes all `6` focused checks. Tests probe an actual MP4 stream for H.264/TV-range `yuv420p`, verify matching frame positions through playback and looping, validate file-bitrate telemetry, and cover active-process cancellation, partial-output failure, cleanup, and JPEG recovery. All `25` source/test Python files compile and `git diff --check` passes. HTTP `/` and `/api/health` return `200`. Browser checks verify the codec selector, disabled runtime injection in H.264 mode, visible encoding/bitrate telemetry in the compact layout, `500`/`250 kbps` re-encoding, clean-reference behavior, JPEG fallback, and no console errors. The synthetic browser clip verifies playback and compression telemetry; pulse recovery is covered by mocked-landmarker tests. The existing SVC FutureWarning and Starlette/httpx deprecation warning remain, so the roadmap's zero-warning goal is still pending Phase 2.
 - **Step 2.1 Verification:** `make test` passes all `131` tests with zero failures or skips under Python `3.12` and `-W error::ResourceWarning`. Eight new core tests cover portable v3 cache reuse without decoding/model initialization, local-cache precedence, corrupt/incompatible/ambiguous entries, fallback with the unchanged v3 save schema, EMA/motion/timestamp continuity across resets, interval overrides, and cleanup on initialization/refresh/detection errors. All `11` focused core/benchmark/extraction checks pass, all `25` source/test Python files compile, and `git diff --check` passes. An actual `make rppg-clip` run with paths containing spaces, an undecodable placeholder AVI, an absent model, and synthetic cached traces completes five windows per method (`0.0703 BPM` MAE) without modifying the portable cache. A real MediaPipe scan processes `2,001` uniform synthetic frames at `30 FPS` across five trackers (`500/500/500/500/1` frames), all closed; this checks native lifecycle behavior, while mocked landmarks verify tracking continuity. Temporary smoke artifacts are removed. Drive was not mounted, so the original failing UBFC recording was not rerun. The full suite still emits the existing SVC FutureWarning and Starlette/httpx deprecation warning; the native smoke also emits MediaPipe startup diagnostics. Warning cleanup remains pending in Phase 2.
@@ -238,13 +325,14 @@ available; no new research number is added to the published tables.
 - **Step 3.2 Verification:** `make test` passes all `156` tests, including `47` UI tests, with `PYTHONWARNINGS=error` and zero failures, skips, or Python warnings. New coverage checks Variant D's second harmonic, 0.25 Hz respiratory sidebands, seeded HRV, amplitude normalization, offline dispatch, FFV1/live pulse recovery in both modulation modes, API configuration, and pixel-identical fresh/resumed D output. Syntax compilation and `git diff --check` pass. A native UI HTTP smoke returns `200` for `/` and `/api/health`, accepts D with additive/multiplicative modulation, and preserves null unmeasured D metrics; its server and temporary assets are cleaned up. Variant D has no published bypass/AUC/PSNR result until the real DFD data is available.
 - **Step 3.3 Verification:** Its implementation was verified with the original 162-test suite; real attacked DFD compression results remain pending dataset staging and evaluation.
 - **Step 4.1 Verification:** Tests cover FF++ parsing, same-corpus matching, corpus namespaces, raw/c40 and UBFC exclusion, separate caches, invalid roots, requested-c23 validation, extraction-failure pair removal, synthetic 20-component fold fitting and 1,000-draw M2/M3 bootstraps, the minimum-component requirement, and rejection of mismatched saved attack baselines. Its verification passed 164 tests before Step 4.2; see the current suite count above. `make attack` and `make bootstrap` share `MAX_PAIRS` for reproducible provenance. The shared folder and workspace do not contain FF++ c23 clips, so real expanded-cohort measurements remain pending.
-- **Step 4.2 Verification:** Nine focused tests cover the original defense features, aligned windows, identity-disjoint A–D scoring, `fig6` export, and compact aligned feature archives before FFV1 cleanup. Archive checks bind video/variant, original clean-fold signature, model and source fingerprints, ordered features and extraction settings; missing archives regenerate on resume. All 173 tests pass with `PYTHONWARNINGS=error` in 517.647 seconds, with zero failures, skips or Python warnings. On 2026-12-09 all 160 selected DFD sources (1.255 GiB) were downloaded from the supplied public Drive and size-checked against the existing ROI caches. The frozen baseline reproduces `0.6685483871` ROC-AUC on 122 usable clips (62 real, 60 fake), with 36 true-positive targets and five connected identity components. Real clean-perimeter and A–D attack extraction are running; no defense gain is claimed before scoring finishes. The additional perimeter cache remains version 1, RGB/ROI/landmark versions remain 3/2/1, and `models/dfd_detector.json` is unchanged. Artifacts and transfer provenance are stored locally in `cache/step42/`; reproduction commands and artifact paths are documented in [the run record](docs/STEP_4_2_RUN.md).
-- **Published Visualizations:** The five PNGs in [docs/figures/](docs/figures/) are copies of the published [CardioBreak_Data/figures/](https://drive.google.com/drive/folders/1bWOQFzumUKcmqrybDJehmW4Yptrcj8C2) assets and are embedded in Sections 3–6. `make figures` opens the Drive originals; generated local `figures/` and presenter `demo_assets/` remain ignored by Git.
+- **Step 4.2 Verification (complete):** Eleven focused tests cover defense features, aligned windows, identity-disjoint A–D scoring, paired component AUC intervals, `fig6` export, and compact feature archives surviving FFV1 cleanup. All 175 tests pass with `PYTHONWARNINGS=error` in 784.451 seconds, with zero failures, skips or Python warnings; all 30 Python files compile and `git diff --check` passes. All 160 selected Drive sources (1.255 GiB) match their SHA-256 and byte sizes. The original 122-clip baseline reproduces `0.6685483871` AUC; clean extraction yields 348 windows and all 144 A-D attacks complete without failures. The matched comparison scores 116 clips/335 windows and 35 targets per variant with five identity components. Figure 6, per-video results, paired intervals and provenance are exported under `docs/`; AUC recomputation, source/feature hashes, original fold membership, equal model windows, identity isolation and matched controls pass the final audit. The clean-only augmented model does not demonstrate improved attack resistance. The perimeter cache remains version 1, RGB/ROI/landmark versions remain 3/2/1, and `models/dfd_detector.json` is unchanged. [The run record](docs/STEP_4_2_RUN.md) documents reproduction and artifacts.
+- **Published Visualizations:** [docs/figures/](docs/figures/) contains the five historical [CardioBreak_Data/figures/](https://drive.google.com/drive/folders/1bWOQFzumUKcmqrybDJehmW4Yptrcj8C2) PNGs plus the new real Step 4.2 Figure 6, all embedded in Sections 3–6. `make figures` opens the Drive originals; generated local `figures/` and presenter `demo_assets/` remain ignored by Git.
   - `fig1_m1_hr_ci.png` — UBFC-rPPG MAE with 95% subject CI vs. `5.0 BPM` gate
   - `fig2_m2_ablation.png` — M2 feature ablation progression (`0.5516 → 0.6247 → 0.6685`)
-  - `fig3_m3_attack_collapse.png` — M3 ROC-AUC collapse across the published Variants A/B/C (`95%` CI); Variant D is a new unbenchmarked tier
+  - `fig3_m3_attack_collapse.png` — Historical M3 ROC-AUC collapse across Variants A/B/C (`95%` CI); D's new measurements are reported separately
   - `fig4_m4_bitrate_sweep.png` — H.264 bitrate degradation & FPR curve (`4000 → 250 kbps`)
   - `fig5_m4_window_corneal.png` — `10s` vs. `30s` window comparison & corneal IoU/NCC negative result
+  - `fig6_defense_roc.png` — Matched clean/A-D 51-vs-61 feature comparison; no demonstrated counter-defense gain
 
 ---
 

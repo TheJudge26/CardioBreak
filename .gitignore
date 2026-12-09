@@ -115,6 +115,9 @@ docs/figures/*
 !docs/figures/*.png
 outputs/
 results/
+# Keep the compact, audited Step 4.2 predictions and source provenance.
+!docs/results/
+!docs/results/*.json
 logs/
 *.log
 

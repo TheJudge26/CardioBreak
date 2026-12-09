@@ -1703,15 +1703,15 @@ def generate_benchmark_plots(
         plt.close(fig)
         saved_paths["m4_window_corneal"] = str(out_p)
 
-    # 6. Spoof-aware counter-defense ROC (published M2 baseline vs. augmented).
+    # 6. Spoof-aware counter-defense ROC (same-cohort 51 vs. 61 feature refits).
     defense = summary.get("spoof_defense", {})
     clean_curves = defense.get("clean", {})
     attack_curves = defense.get("attacked", {})
     if "baseline" in clean_curves and "spoof_aware" in clean_curves:
         fig, axes = plt.subplots(1, 2, figsize=(12.0, 5.0))
         for model_key, label, color, style in (
-            ("baseline", "M2 51 features", "#2563EB", "--"),
-            ("spoof_aware", "M2 + spoof-aware features", "#DC2626", "-"),
+            ("baseline", "51 features (refit)", "#2563EB", "--"),
+            ("spoof_aware", "61 features (spoof-aware)", "#DC2626", "-"),
         ):
             roc = clean_curves[model_key]
             axes[0].plot(roc["fpr"], roc["tpr"], linestyle=style, color=color,
@@ -1746,7 +1746,7 @@ def generate_benchmark_plots(
                     label=f"{names[variant]} {suffix} (AUC={roc['roc_auc']:.3f}, n={roc['num_attacked']})",
                 )
         axes[1].plot([0, 1], [0, 1], color="#64748B", linestyle=":", linewidth=1.0)
-        axes[1].set_title("Attacked clips (A–D; dotted = baseline, solid = augmented)")
+        axes[1].set_title("A–D scenarios (dashed = baseline, solid = augmented)")
         axes[1].set_xlabel("False-positive rate")
         axes[1].set_ylabel("True-positive rate")
         roc_handles, roc_labels = axes[1].get_legend_handles_labels()
@@ -1759,7 +1759,12 @@ def generate_benchmark_plots(
             )
         axes[1].grid(alpha=0.25)
         fig.suptitle("Spoof-Aware Counter-Defense: Identity-Disjoint ROC")
-        fig.tight_layout()
+        fig.text(
+            0.5, 0.01,
+            "Each attack scenario retains clean scores for all videos outside its attacked subset.",
+            ha="center", fontsize=8,
+        )
+        fig.tight_layout(rect=(0.0, 0.04, 1.0, 1.0))
         out_p = fig_dir / "fig6_defense_roc.png"
         fig.savefig(out_p, dpi=200)
         plt.close(fig)

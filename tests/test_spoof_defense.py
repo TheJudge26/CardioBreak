@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from contextlib import redirect_stdout
+from copy import deepcopy
 import io
 import json
 import sys
@@ -30,6 +31,7 @@ from spoof_defense import (
     _feature_artifact_provenance,
     _load_attack_spoof_features,
     create_perimeter_control_mask,
+    compute_spoof_defense_bootstraps,
     evaluate_spoof_aware_models,
     extract_perimeter_rgb_signals,
     extract_spoof_aware_video_features,
@@ -41,6 +43,72 @@ from tests.test_deepfake_detector import _synthesize_roi_pulse_video, build_mock
 
 
 class TestSpoofAwareFeatures(unittest.TestCase):
+
+    def test_paired_auc_bootstrap_resamples_components_and_retains_clean_controls(self):
+        metadata = {
+            "r0": dict(label=0, source_id="T0", target_id="T0"),
+            "f0": dict(label=1, source_id="S0", target_id="T0"),
+            "r1": dict(label=0, source_id="T1", target_id="T1"),
+            "f1": dict(label=1, source_id="S1", target_id="T1"),
+        }
+        ids = list(metadata)
+        def predictions(scores):
+            return [dict(video_id=vid, true_label=metadata[vid]["label"], mean_prob=score)
+                    for vid, score in zip(ids, scores)]
+        result = {"clean": {
+            "baseline": {"predictions": predictions([.2, .4, .6, .8])},
+            "spoof_aware": {"predictions": predictions([.1, .9, .15, .85])},
+        }, "attacked": {"variant_a": {
+            model: {"predictions": [dict(video_id="f0", true_label=1, mean_prob=.01)]}
+            for model in ("baseline", "spoof_aware")
+        }}}
+        intervals = compute_spoof_defense_bootstraps(result, metadata, n_boot=200)
+        self.assertEqual(intervals["num_components"], 2)
+        self.assertFalse(intervals["training_refitted_per_draw"])
+        clean = intervals["scenarios"]["clean"]
+        self.assertEqual(clean["point_estimate"], .25)
+        self.assertEqual((clean["ci_low"], clean["ci_high"]), (0., .25))
+        self.assertEqual(clean["n_units"], 2)
+        self.assertEqual(clean["n_items"], 4)
+        self.assertEqual(clean["n_boot_valid"], 200)
+        # Both variants lose f0; retaining r0/r1 and f1 gives each model AUC=.5.
+        attacked = intervals["scenarios"]["variant_a"]
+        self.assertEqual(attacked["point_estimate"], 0.)
+        reordered = deepcopy(result)
+        for model in reordered["clean"].values():
+            model["predictions"].reverse()
+        self.assertEqual(intervals, compute_spoof_defense_bootstraps(reordered, metadata, n_boot=200))
+        identical = deepcopy(result)
+        identical["clean"]["spoof_aware"] = deepcopy(identical["clean"]["baseline"])
+        zero = compute_spoof_defense_bootstraps(identical, metadata, n_boot=20)
+        for record in zero["scenarios"].values():
+            self.assertEqual((record["point_estimate"], record["ci_low"], record["ci_high"]), (0., 0., 0.))
+
+    def test_paired_auc_bootstrap_rejects_unpaired_or_invalid_predictions(self):
+        metadata = {"r": dict(label=0, source_id="T", target_id="T"),
+                    "f": dict(label=1, source_id="S", target_id="T")}
+        clean = {model: {"predictions": [dict(video_id=vid, true_label=meta["label"],
+                                              mean_prob=.8 if meta["label"] else .2)
+                                         for vid, meta in metadata.items()]}
+                 for model in ("baseline", "spoof_aware")}
+        result = dict(clean=clean, attacked={})
+        invalid = deepcopy(result)
+        invalid["clean"]["spoof_aware"]["predictions"].pop()
+        with self.assertRaisesRegex(ValueError, "same non-empty clean cohort"):
+            compute_spoof_defense_bootstraps(invalid, metadata, n_boot=10)
+        invalid = deepcopy(result)
+        invalid["attacked"]["variant_a"] = {
+            "baseline": {"predictions": [dict(video_id="f", mean_prob=.1)]},
+            "spoof_aware": {"predictions": []},
+        }
+        with self.assertRaisesRegex(ValueError, "same attacked cohort"):
+            compute_spoof_defense_bootstraps(invalid, metadata, n_boot=10)
+        invalid = deepcopy(result)
+        invalid["clean"]["baseline"]["predictions"][0]["mean_prob"] = float("nan")
+        with self.assertRaisesRegex(ValueError, "finite and in"):
+            compute_spoof_defense_bootstraps(invalid, metadata, n_boot=10)
+        with self.assertRaisesRegex(ValueError, "n_boot"):
+            compute_spoof_defense_bootstraps(result, metadata, n_boot=0)
 
     def test_attack_features_survive_video_cleanup_and_resume_without_reencoding(self):
         rois = _synthesize_roi_pulse_video(duration_sec=15.0, fs=30., hr_bpm=72, seed=91)
@@ -350,7 +418,7 @@ class TestSpoofAwareFeatures(unittest.TestCase):
                 return features[rois["path"]]
 
             options = dict(dataset_root="unused", results_path=root / "results.json", figures_dir=root / "figures",
-                           attack_results_path=attacks, n_splits=3)
+                           attack_results_path=attacks, n_splits=3, n_boot=20)
             with patch("pulse_attacker._fit_frozen_detector_folds", return_value=bundle), patch(
                 "spoof_defense.get_multi_roi_video_signals", side_effect=get_rois
             ), patch("spoof_defense.get_video_perimeter_rgb_signals", return_value={"perimeter": None, "fps": 30.}), patch(
@@ -360,6 +428,8 @@ class TestSpoofAwareFeatures(unittest.TestCase):
                 self.assertEqual(result["num_clean_videos"], 10)
                 self.assertEqual(result["attacked_video_counts"], {"variant_d": 1})
                 self.assertEqual(result["pending_variants"], ["variant_a", "variant_b", "variant_c"])
+                self.assertEqual(result["paired_auc_gain_bootstrap"]["num_components"], 5)
+                self.assertEqual(result["paired_auc_gain_bootstrap"]["scenarios"]["clean"]["n_boot_valid"], 20)
                 self.assertTrue(any(row.get("video_id") == "1_1" and row["kind"] == "attack" for row in result["skipped"]))
                 self.assertTrue(any(row.get("video_id") == "5_1" for row in result["skipped"]))
                 self.assertTrue(Path(result["figure"]).is_file())
@@ -400,7 +470,7 @@ class TestSpoofAwareFeatures(unittest.TestCase):
                 "variant_d": dict(clips=[dict(video_id="0_1", clean_prob=.8, attacked_video_path=None,
                                              auxiliary_artifacts={"spoof_features": str(archive)})])})))
             options = dict(dataset_root="unused", model_path=model, attack_results_path=attack_file,
-                           results_path=root / "result.json", figures_dir=root / "figures", n_splits=3)
+                           results_path=root / "result.json", figures_dir=root / "figures", n_splits=3, n_boot=20)
             with patch("pulse_attacker._fit_frozen_detector_folds", return_value=bundle), patch(
                 "spoof_defense.get_multi_roi_video_signals", side_effect=lambda path, *a, **kw: {"path": path}
             ), patch("spoof_defense.get_video_perimeter_rgb_signals", return_value={"perimeter": None, "fps": 30.}), patch(
