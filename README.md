@@ -50,7 +50,7 @@ CardioBreak/
     ├── test_deepfake_detector.py    # Detector, SVM calibration, portable weights & splits (29 tests)
     ├── test_pulse_attacker.py       # Modulation, TPDF, Variant D, H.264 sweep & paired OOF tests (20 tests)
     ├── test_forensics_benchmark.py  # Benchmark, multi-corpus evaluation & demo viewer tests (16 tests)
-    ├── test_spoof_defense.py        # Perimeter/RGB counter-features, OOF A-D comparison & fig6 (7 tests)
+    ├── test_spoof_defense.py        # Counter-features, OOF A-D, fig6 & feature-archive cleanup/resume (9 tests)
     └── test_ui.py                   # Live Forensic Lab API, pipelines, WebSocket & H.264 (47 tests)
 ```
 
@@ -60,7 +60,7 @@ The web console's `PreviewWorker` in `ui/capture.py` owns capture handles, sourc
 
 ## Quick Start (Local — No Datasets Required)
 
-> **Python Note:** The project's `.venv` uses `Python 3.12` for MediaPipe and the FastAPI/Uvicorn console. The `171` offline tests mock MediaPipe calls and require no datasets or camera. Codec tests use the real FFmpeg executable bundled with `imageio-ffmpeg`. `make test` treats both `ResourceWarning` and `FutureWarning` as errors. Current Starlette test clients use `httpx2`; requirements also retain `httpx` for older FastAPI/Starlette versions.
+> **Python Note:** The project's `.venv` uses `Python 3.12` for MediaPipe and the FastAPI/Uvicorn console. The `173` offline tests mock MediaPipe calls and require no datasets or camera. Codec tests use the real FFmpeg executable bundled with `imageio-ffmpeg`. `make test` treats both `ResourceWarning` and `FutureWarning` as errors. Current Starlette test clients use `httpx2`; requirements also retain `httpx` for older FastAPI/Starlette versions.
 
 ### 1. Set Up Environment
 ```powershell
@@ -421,12 +421,29 @@ Run `make help` anytime to see every shortcut defined in [Makefile](Makefile):
 | `make benchmark` | Run corneal, bitrate, window sweeps & plot generation | Saves locally under `cache/` & `figures/` |
 | `evaluate_attack_under_compression(...)` | Sweep supplied FFV1 attacks through 2M/1M/500k H.264 and report pulse/detector survival | Requires amplitude-labelled inputs and a frozen fold model |
 | `make bootstrap` | Recompute 1,000 M2/M3 component CIs without full stress sweeps | Optional `FFPP_DATASET`, `MAX_PAIRS=80` |
-| `make defense` | Compare M2-51 vs. spoof-aware detector on clean and retained A-D attacks | First run attack with `KEEP_SAMPLE_VIDEOS=36 PURGE_ATTACKS=False`; same `MAX_PAIRS`/corpora |
-| `make test` | Run all `171` offline tests (`ResourceWarning` / `FutureWarning` = error) | No datasets needed |
+| `make defense` | Compare M2-51 vs. spoof-aware detector on clean and A-D attacks | Retain attack videos or save features with `DEFENSE_FEATURES=cache/spoof_defense/attack_features`; same `MAX_PAIRS`/corpora |
+| `make test` | Run all `173` offline tests (`ResourceWarning` / `FutureWarning` = error) | No datasets needed |
 | `make test-ui` | Run all `47` UI/API/pipeline tests (all Python warnings = error) | Covers modulation, Variant D recovery, source-switch races, WebSocket/MJPEG streams, trained scoring, H.264 and cleanup |
 | `make test-fast` | Run `16` benchmark & live demo UI tests | Quick check |
 | `make test-h264` | Run `6` focused real H.264, playback, cleanup & cancellation checks | Uses bundled FFmpeg; no datasets needed |
 | `make clean` | Clean local `__pycache__`, `cache/`, local test `.mkv`s | Never touches `G:` |
+
+Step 4.2 can save compact aligned feature archives before each temporary FFV1
+attack video is removed, keeping storage bounded to one source clip's A–D
+outputs plus the requested samples:
+
+```powershell
+make attack MAX_PAIRS=80 MAX_CLIPS=36 KEEP_SAMPLE_VIDEOS=3 PURGE_ATTACKS=True DEFENSE_FEATURES=cache/spoof_defense/attack_features
+make defense MAX_PAIRS=80
+```
+
+Each archive binds the original video ID/variant and content hash to the frozen
+baseline signature, Face Landmarker model hash, extraction settings, and ordered
+51+10 feature columns. `make defense` validates those fields before scoring.
+Missing archives trigger regeneration when resuming an attack with
+`DEFENSE_FEATURES` enabled. Python callers can set `defense_features_dir` on
+`run_pulse_attack`. To retain every lossless video instead, use
+`KEEP_SAMPLE_VIDEOS=36 PURGE_ATTACKS=False`.
 
 **Direct Python examples (without `make`):**
 ```powershell

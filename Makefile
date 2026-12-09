@@ -12,7 +12,7 @@
 #   make demo       -> Stream attacked deepfake playlist with < Prev / Next >
 #   make results    -> Print saved Colab metrics cleanly in the terminal
 #   make figures    -> Open the 5 saved PNG charts in File Explorer
-#   make test       -> Run all 171 offline tests (ResourceWarning/FutureWarning = error)
+#   make test       -> Run all 173 offline tests (ResourceWarning/FutureWarning = error)
 #   make test-ui    -> Verify all 47 UI/API/pipeline tests (all Python warnings = error)
 #   make test-h264  -> Verify real H.264 playback, telemetry & temporary-file cleanup
 #
@@ -60,6 +60,8 @@ BENCHMARK_RESULTS ?= $(if $(strip $(FFPP_DATASET)),cache/benchmark_results_dfd_f
 BENCHMARK_ATTACK_RESULTS ?= $(if $(strip $(FFPP_DATASET)),$(ATTACK_RESULTS),$(DRIVE_DATA)/cache/m3_results.json)
 BOOTSTRAP_RESULTS ?= $(if $(strip $(FFPP_DATASET)),cache/bootstrap_results_dfd_ffpp.json,cache/bootstrap_results.json)
 SPOOF_DEFENSE_RESULTS ?= $(if $(strip $(FFPP_DATASET)),cache/spoof_defense_results_dfd_ffpp.json,cache/spoof_defense_results.json)
+# Optional aligned feature archives let defense run after temporary FFV1 cleanup.
+DEFENSE_FEATURES ?=
 
 # Set `make` with no arguments to show the help menu instead of running heavy code.
 .DEFAULT_GOAL := help
@@ -90,11 +92,12 @@ help:
 	@echo "                   Optional: FFPP_DATASET=<c23 root> for DFD + FF++ evaluation"
 	@echo "  make attack      Run quick adversarial pulse attack on MAX_CLIPS=$(MAX_CLIPS) clips"
 	@echo "                   MODULATION=additive or multiplicative; AMPLITUDE=$(AMPLITUDE)"
+	@echo "                   DEFENSE_FEATURES=<dir> saves defense windows before FFV1 cleanup"
 	@echo "  make attack-compare  Compare modulation modes on COMPARE_CLIPS=$(COMPARE_CLIPS) TP fakes"
 	@echo "  make benchmark   Run full stress-test benchmark pipeline (corneal/bitrate/window)"
 	@echo "  make bootstrap   Recompute 1,000 component-bootstrap CIs without stress sweeps"
 	@echo "  make defense     Compare frozen M2 vs. spoof-aware features on clean/A-D clips"
-	@echo "  make test        Run all 171 offline tests (ResourceWarning/FutureWarning = error)"
+	@echo "  make test        Run all 173 offline tests (ResourceWarning/FutureWarning = error)"
 	@echo "  make test-ui     Run all 47 UI, API and frame pipeline tests (warnings = error)"
 	@echo "  make test-fast   Run the 16 benchmark + demo viewer tests"
 	@echo "  make test-h264   Run 6 focused H.264 playback, telemetry and cleanup checks"
@@ -192,8 +195,10 @@ detector: check-drive
 # deepfake clips and measures how well they bypass the Step 2 detector.
 # Defaults to MAX_CLIPS=2 for quick testing; run `make attack MAX_CLIPS=36` for full run.
 # Multiplicative runs use separate outputs/ROI caches and a separate result JSON.
+# Set DEFENSE_FEATURES=cache/spoof_defense/attack_features to save aligned
+# counter-defense windows before purging each non-sample FFV1 video.
 attack: check-drive
-	"$(PYTHON)" -c "from pulse_attacker import run_pulse_attack; run_pulse_attack(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', model_path=r'$(MODEL)', detector_cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', injected_output_dir='data/injected_samples', attack_cache_dir=r'$(ATTACK_CACHE)', results_path=r'$(ATTACK_RESULTS)', detector_max_pairs=$(MAX_PAIRS), max_clips=$(MAX_CLIPS), keep_sample_videos=$(KEEP_SAMPLE_VIDEOS), purge_after_eval=$(PURGE_ATTACKS), resume=$(ATTACK_RESUME), amplitude=$(AMPLITUDE), modulation_mode='$(MODULATION)', $(FFPP_ARG))"
+	"$(PYTHON)" -c "from pulse_attacker import run_pulse_attack; run_pulse_attack(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', model_path=r'$(MODEL)', detector_cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', injected_output_dir='data/injected_samples', attack_cache_dir=r'$(ATTACK_CACHE)', results_path=r'$(ATTACK_RESULTS)', detector_max_pairs=$(MAX_PAIRS), max_clips=$(MAX_CLIPS), keep_sample_videos=$(KEEP_SAMPLE_VIDEOS), purge_after_eval=$(PURGE_ATTACKS), resume=$(ATTACK_RESUME), amplitude=$(AMPLITUDE), modulation_mode='$(MODULATION)', defense_features_dir=$(if $(strip $(DEFENSE_FEATURES)),r'$(DEFENSE_FEATURES)',None), $(FFPP_ARG))"
 
 # Uses one frozen identity-disjoint detector baseline and identical random seeds.
 # Reports bypass/AUC/PSNR on the common successful clips, with actual sample counts.
@@ -217,6 +222,8 @@ bootstrap: check-drive
 # retained attacked Variants A-D. Run `make attack MAX_CLIPS=36 KEEP_SAMPLE_VIDEOS=36
 # PURGE_ATTACKS=False ATTACK_RESUME=False` first (same MAX_PAIRS/FFPP_DATASET);
 # rerun with ATTACK_RESUME=False if older result JSONs have no retained paths.
+# Alternatively set DEFENSE_FEATURES=cache/spoof_defense/attack_features on attack
+# to archive aligned windows and keep only the default sample videos.
 defense: check-drive
 	"$(PYTHON)" -c "import json; from spoof_defense import run_spoof_aware_benchmark; result = run_spoof_aware_benchmark(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', model_path=r'$(MODEL)', roi_cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', attack_results_path=r'$(ATTACK_RESULTS)', results_path=r'$(SPOOF_DEFENSE_RESULTS)', figures_dir='figures', max_pairs=$(MAX_PAIRS), ffpp_dataset_root=$(if $(strip $(FFPP_DATASET)),r'$(FFPP_DATASET)',None)); print(json.dumps({'clean': result['clean'], 'attacked': result['attacked'], 'figure': result['figure']}, indent=2))"
 
@@ -224,7 +231,7 @@ defense: check-drive
 # 5. TESTING & MAINTENANCE
 # ----------------------------------------------------------------------------
 
-# Runs all 171 offline unit and integration tests (no datasets or camera needed).
+# Runs all 173 offline unit and integration tests (no datasets or camera needed).
 # Treats ResourceWarning and FutureWarning as errors to catch unclosed resources
 # and deprecated APIs such as SVC(probability=True).
 test:

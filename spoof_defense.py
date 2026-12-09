@@ -43,6 +43,7 @@ from rppg_core import (
 
 
 SPOOF_DEFENSE_CACHE_VERSION = 1
+SPOOF_FEATURE_ARTIFACT_VERSION = 1
 ATTACK_VARIANTS = ("variant_a", "variant_b", "variant_c", "variant_d")
 SPOOF_DEFENSE_FEATURE_NAMES = (
     "skin_perimeter_log_cardiac_power_ratio",
@@ -384,6 +385,108 @@ def extract_spoof_aware_video_features(
     return np.vstack(base_rows), np.vstack(defense_rows)
 
 
+def _file_sha256(path: str | Path) -> str:
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _feature_artifact_provenance(
+    video_id: str, variant: str, baseline_signature: str, model_path: str | Path,
+    max_seconds: float | None, window_sec: float, step_sec: float, target_height: int | None,
+) -> dict:
+    return {
+        "artifact_version": SPOOF_FEATURE_ARTIFACT_VERSION,
+        "video_id": video_id, "variant": variant,
+        "baseline_signature": baseline_signature,
+        "model_sha256": _file_sha256(model_path),
+        "max_seconds": max_seconds, "window_sec": window_sec,
+        "step_sec": step_sec, "target_height": target_height,
+        "baseline_feature_names": list(DETECTOR_FEATURE_NAMES),
+        "spoof_feature_names": list(SPOOF_DEFENSE_FEATURE_NAMES),
+    }
+
+
+def save_attack_spoof_features(
+    video_id: str,
+    variant: str,
+    video_path: str | Path,
+    *,
+    baseline_signature: str,
+    model_path: str | Path = "models/face_landmarker.task",
+    output_dir: str | Path = "cache/spoof_defense/attack_features",
+    roi_cache_dir: str | Path = "cache/spoof_defense/attack_rois",
+    perimeter_cache_dir: str | Path = "cache/spoof_defense/attack_perimeter",
+    max_seconds: float | None = 20.0,
+    window_sec: float = 10.0,
+    step_sec: float = 5.0,
+    target_height: int | None = 720,
+) -> dict[str, str]:
+    """Save aligned 51+10 feature windows before an attack video is purged.
+
+    Used by ``run_pulse_attack(defense_features_dir=...)``. This separate artifact
+    binds the features to the original clean folds, extraction config, model,
+    attack identity and FFV1 content without changing any Drive cache schema.
+    """
+    if variant not in ATTACK_VARIANTS or not baseline_signature:
+        raise ValueError("A known variant and frozen baseline signature are required")
+    video = Path(video_path)
+    model = ensure_face_landmarker_model(model_path, auto_download=True)
+    rois = get_multi_roi_video_signals(
+        video, model, cache_dir=Path(roi_cache_dir) / variant,
+        max_seconds=max_seconds, target_height=target_height,
+    )
+    control = get_video_perimeter_rgb_signals(
+        video, model, cache_dir=Path(perimeter_cache_dir) / variant,
+        max_seconds=max_seconds, target_height=target_height,
+    )
+    base, extra = extract_spoof_aware_video_features(
+        rois, control["perimeter"], window_sec=window_sec,
+        step_sec=step_sec, perimeter_fps=control["fps"],
+    )
+    if len(base) == 0:
+        raise RuntimeError("no valid aligned skin/perimeter windows")
+    provenance = _feature_artifact_provenance(
+        video_id, variant, baseline_signature, model,
+        max_seconds, window_sec, step_sec, target_height,
+    )
+    provenance.update(source_sha256=_file_sha256(video), source_bytes=video.stat().st_size)
+    encoded = json.dumps(provenance, sort_keys=True)
+    digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:24]
+    destination = Path(output_dir) / variant / f"{video.stem}_{digest}.npz"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(destination.stem + ".tmp.npz")
+    try:
+        np.savez_compressed(temporary, provenance=encoded, baseline=base, spoof=extra)
+        temporary.replace(destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return {"spoof_features": str(destination.resolve())}
+
+
+def _load_attack_spoof_features(
+    path: str | Path, expected: dict, video_path: str | Path | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    with np.load(path, allow_pickle=False) as artifact:
+        provenance = json.loads(str(artifact["provenance"].item()))
+        if any(provenance.get(key) != value for key, value in expected.items()):
+            raise ValueError("Spoof feature artifact provenance differs from this evaluation")
+        if not provenance.get("source_sha256") or provenance.get("source_bytes", 0) <= 0:
+            raise ValueError("Spoof feature artifact has no source fingerprint")
+        if video_path and Path(video_path).is_file() and (
+            Path(video_path).stat().st_size != provenance["source_bytes"]
+            or _file_sha256(video_path) != provenance["source_sha256"]
+        ):
+            raise ValueError("Retained attack content differs from the feature artifact")
+        base, extra = artifact["baseline"].copy(), artifact["spoof"].copy()
+    if (
+        base.ndim != 2 or base.shape[1] != len(DETECTOR_FEATURE_NAMES)
+        or extra.shape != (len(base), len(SPOOF_DEFENSE_FEATURE_NAMES))
+        or len(base) == 0 or not np.all(np.isfinite(base)) or not np.all(np.isfinite(extra))
+    ):
+        raise ValueError("Invalid aligned spoof feature artifact arrays")
+    return base, extra
+
+
 def _roc_record(labels: np.ndarray, scores: np.ndarray) -> dict:
     fpr, tpr, thresholds = roc_curve(labels, scores)
     return {
@@ -616,9 +719,9 @@ def run_spoof_aware_benchmark(
 ) -> dict:
     """Run clean and saved A-D attacked comparisons using held-out identity folds.
 
-    Attack artifacts must have been retained during ``make attack`` (set
-    ``KEEP_SAMPLE_VIDEOS`` to the requested clip count). Missing/pruned attack
-    files are recorded as skips and never replaced with synthetic metrics.
+    Retain attack videos or persist aligned features with
+    ``save_attack_spoof_features`` before video cleanup. Missing artifacts are
+    recorded as skips and never replaced with synthetic metrics.
     """
     from pulse_attacker import _atomic_write_json, _fit_frozen_detector_folds
     from forensics_benchmark import generate_benchmark_plots
@@ -696,13 +799,28 @@ def run_spoof_aware_benchmark(
         raise RuntimeError("Perimeter feature extraction left an entire baseline fold without usable videos")
 
     attacked_features: dict[str, dict[str, tuple[np.ndarray, np.ndarray]]] = {}
+    feature_artifact_counts = {}
     for variant, result in attack_payload.get("variants", {}).items():
         variant_features = {}
         for item in result.get("clips", []):
             vid = str(item.get("video_id", ""))
             attacked_path = item.get("attacked_video_path")
+            feature_path = item.get("auxiliary_artifacts", {}).get("spoof_features")
             if vid not in metadata:
                 skipped.append({"video_id": vid, "variant": variant, "kind": "attack", "reason": "clean video or matched partner has no usable perimeter windows"})
+                continue
+            if feature_path:
+                try:
+                    expected = _feature_artifact_provenance(
+                        vid, variant, bundle["baseline_signature"], model_path,
+                        max_seconds, window_sec, step_sec, target_height,
+                    )
+                    variant_features[vid] = _load_attack_spoof_features(
+                        feature_path, expected, attacked_path
+                    )
+                    feature_artifact_counts[variant] = feature_artifact_counts.get(variant, 0) + 1
+                except Exception as exc:
+                    skipped.append({"video_id": vid, "variant": variant, "kind": "attack", "reason": str(exc)})
                 continue
             if not attacked_path or not Path(attacked_path).is_file():
                 skipped.append({"video_id": vid, "variant": variant, "kind": "attack", "reason": "retained attacked video not found; rerun make attack with KEEP_SAMPLE_VIDEOS"})
@@ -746,6 +864,13 @@ def run_spoof_aware_benchmark(
     result["baseline_comparison"] = "51 and 61 features refitted on identical usable windows; original attack fold membership retained"
     result["attack_modulation_mode"] = attack_payload.get("modulation_mode")
     result["attack_amplitude"] = attack_payload.get("amplitude")
+    result["feature_artifact_counts"] = feature_artifact_counts
+    result["config"] = {
+        "max_pairs": max_pairs, "max_seconds": max_seconds,
+        "window_sec": window_sec, "step_sec": step_sec,
+        "target_height": target_height, "seed": seed,
+        "n_splits": effective_splits,
+    }
     result["attacked_video_counts"] = {
         variant: len(values) for variant, values in attacked_features.items()
     }
