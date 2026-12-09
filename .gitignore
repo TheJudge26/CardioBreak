@@ -88,6 +88,9 @@ data/injected_samples/*
 !data/injected_samples/.gitkeep
 !data/injected_samples/README.md
 
+# Locally staged Step 4.2 sources, transfer partials, and portable cache copies.
+data/step42/
+
 # Video / Large binary formats
 *.mp4
 *.avi

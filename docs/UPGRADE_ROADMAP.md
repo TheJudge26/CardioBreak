@@ -51,7 +51,7 @@ Ground rules:
 | 3.2 Multi-harmonic Variant D | Implemented; real DFD research run pending data |
 | 3.3 Attack compression-survival sweep | Implemented and tested; real attacked-DFD sweep pending data |
 | 4.1 Expanded identity clusters | Multi-corpus loader/matching, pair-failure isolation, bootstrap metadata and `make bootstrap` implemented; real `>=20`-component run and revised CIs pending FF++ c23 data |
-| 4.2 Spoof-aware defenses | Implementation and synthetic verification complete; full real A-D research run pending retained cohort and mounted data |
+| 4.2 Spoof-aware defenses | Implementation verified; full DFD cohort staged and real clean/A-D evaluation running locally |
 
 ## Phase 1: UI model fidelity, docs and presentation
 
@@ -277,14 +277,37 @@ baseline signature, reports clean and A-D ROC curves, and exports
 skips. The existing RGB/ROI/landmark cache versions and portable DFD model are
 unchanged.
 
-Seven focused synthetic tests exercise the residual and harmonic features,
+Nine focused synthetic tests exercise the residual and harmonic features,
 perimeter extraction/cache behavior and cleanup, aligned feature windows,
-identity-disjoint A-D scoring, missing-artifact/provenance handling, and `fig6`
-export. The complete offline suite passes 171 tests with warnings treated as
-errors. Run `make attack MAX_PAIRS=80 MAX_CLIPS=36 KEEP_SAMPLE_VIDEOS=36
-PURGE_ATTACKS=False ATTACK_RESUME=False`, then `make defense MAX_PAIRS=80` (use
-the same optional `FFPP_DATASET` for both). The local G: mount is unavailable;
-the shared Drive currently exposes only three retained samples each for A-C
-and no Variant D folder. These are insufficient for the planned full real A-D
-cohort run; only report research measurements after generating/retaining the
-matched attack cohort and running the defense benchmark.
+identity-disjoint A-D scoring, missing-artifact/provenance handling, `fig6`
+export, and compact feature archives surviving FFV1 cleanup. Set
+`DEFENSE_FEATURES=cache/spoof_defense/attack_features` on `make attack` to save
+aligned 51+10 windows before temporary-video deletion. Each separate archive
+records the original clean-fold signature, attack identity, source/model hashes,
+feature ordering and extraction settings; the defense runner validates these
+before accepting an archived attack. Resuming regenerates missing archives.
+The full suite passes 173 tests with `PYTHONWARNINGS=error`, zero failures/skips,
+and no Python warnings; all 29 source/test files compile and `git diff --check`
+passes.
+
+On 2026-12-09 the supplied public Drive was inventoried (3,432 DFD videos), and
+the seeded `MAX_PAIRS=80` selection was staged under `data/step42/dfd_dataset`:
+160 sources, 1.255 GiB, each byte-size checked against its existing ROI cache.
+Original Drive caches remain untouched; local portable copies are at
+`data/step42/cache/m2_roi_signals`. Rebuilding the frozen baseline reproduces
+the published `0.6685483871` AUC on 122 usable clips (62 real, 60 fake), with
+36 true-positive attack targets and five connected identity components.
+The clean perimeter and A-D extraction jobs are running; research defense
+measurements must only be reported after both finish and scoring completes.
+
+Reproduce locally with `make attack DRIVE_DATA=data/step42 MAX_PAIRS=80
+MAX_CLIPS=36 KEEP_SAMPLE_VIDEOS=1 PURGE_ATTACKS=True
+DEFENSE_FEATURES=cache/spoof_defense/attack_features
+ATTACK_CACHE=cache/step42/attack_roi_signals
+ATTACK_RESULTS=cache/step42/attack_results.json`, then
+`make defense DRIVE_DATA=data/step42 MAX_PAIRS=80
+ATTACK_RESULTS=cache/step42/attack_results.json
+SPOOF_DEFENSE_RESULTS=cache/step42/spoof_defense_results.json`.
+Full FFV1 retention remains available using `KEEP_SAMPLE_VIDEOS=36
+PURGE_ATTACKS=False`. Use the same optional `FFPP_DATASET` for both commands;
+FF++ c23 is still absent from the supplied Drive and Step 4.1 remains pending.

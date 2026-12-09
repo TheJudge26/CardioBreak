@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+from contextlib import redirect_stdout
+import io
 import json
 import sys
 import tempfile
@@ -25,6 +27,8 @@ from spoof_defense import (
     _control_cache_path,
     _harmonic_log_ratio,
     _hb_vector_residual,
+    _feature_artifact_provenance,
+    _load_attack_spoof_features,
     create_perimeter_control_mask,
     evaluate_spoof_aware_models,
     extract_perimeter_rgb_signals,
@@ -32,10 +36,75 @@ from spoof_defense import (
     get_video_perimeter_rgb_signals,
     run_spoof_aware_benchmark,
 )
+from pulse_attacker import run_pulse_attack
 from tests.test_deepfake_detector import _synthesize_roi_pulse_video, build_mock_face_landmarks
 
 
 class TestSpoofAwareFeatures(unittest.TestCase):
+
+    def test_attack_features_survive_video_cleanup_and_resume_without_reencoding(self):
+        rois = _synthesize_roi_pulse_video(duration_sec=15.0, fs=30., hr_bpm=72, seed=91)
+        control = np.full((rois["num_frames"], 3), 120.)
+        clean = [dict(video_id="real", true_label=0, mean_prob=.1),
+                 dict(video_id="fake", true_label=1, mean_prob=.9)]
+        bundle = dict(clean_video_predictions=clean, clean_tp_fakes=[clean[1]],
+                      video_meta={"fake": {"video_path": "source.mp4"}},
+                      video_to_fold={"fake": 0}, fold_models=[object()],
+                      baseline_signature="frozen-baseline")
+        calls = []
+
+        def inject(source, outputs, **kwargs):
+            calls.append(tuple(outputs))
+            for path in outputs.values():
+                Path(path).parent.mkdir(parents=True, exist_ok=True)
+                Path(path).write_bytes(b"lossless attack bytes")
+            return {variant: {"mean_psnr_db": 48.} for variant in outputs}
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            model = root / "model.task"
+            model.write_bytes(b"model")
+            options = dict(dataset_root="unused", model_path=str(model),
+                           injected_output_dir=str(root / "videos"),
+                           results_path=str(root / "attacks.json"),
+                           defense_features_dir=str(root / "features"),
+                           max_clips=1, keep_sample_videos=0, purge_after_eval=True)
+            with patch("pulse_attacker._fit_frozen_detector_folds", return_value=bundle), patch(
+                "pulse_attacker.inject_variants_into_video", side_effect=inject
+            ), patch("pulse_attacker._score_attacked_video_oof", return_value={"mean_prob": .2, "bypassed": True}), patch(
+                "spoof_defense.ensure_face_landmarker_model", return_value=model
+            ), patch("spoof_defense.get_multi_roi_video_signals", return_value=rois), patch(
+                "spoof_defense.get_video_perimeter_rgb_signals", return_value={"perimeter": control, "fps": 30.}
+            ) as perimeter, redirect_stdout(io.StringIO()):
+                first = run_pulse_attack(**options)
+                for variant, result in first["variants"].items():
+                    clip = result["clips"][0]
+                    self.assertIsNone(clip["attacked_video_path"])
+                    archive = Path(clip["auxiliary_artifacts"]["spoof_features"])
+                    expected = _feature_artifact_provenance(
+                        "fake", variant, "frozen-baseline", model, 20., 10., 5., 720
+                    )
+                    base, extra = _load_attack_spoof_features(archive, expected)
+                    self.assertEqual(base.shape[1], 51)
+                    self.assertEqual(extra.shape, (len(base), 10))
+                    for key, value in (("video_id", "another"), ("baseline_signature", "stale"),
+                                       ("window_sec", 15.), ("model_sha256", "another-model")):
+                        with self.assertRaisesRegex(ValueError, "provenance differs"):
+                            _load_attack_spoof_features(archive, {**expected, key: value})
+                self.assertFalse(list((root / "videos").rglob("*.mkv")))
+                second = run_pulse_attack(**options)
+                self.assertEqual(first, second)
+                self.assertEqual(len(calls), 1)
+                missing = first["variants"]["variant_d"]["clips"][0]["auxiliary_artifacts"]["spoof_features"]
+                Path(missing).unlink()
+                perimeter.side_effect = RuntimeError("perimeter extraction failed")
+                with self.assertRaisesRegex(RuntimeError, "All attacked clips failed"):
+                    run_pulse_attack(**options)
+                self.assertFalse(Path(missing).exists())
+                perimeter.side_effect = None
+                run_pulse_attack(**options)
+                self.assertEqual(calls[-1], ("variant_d",))
+                self.assertTrue(Path(missing).is_file())
 
     def test_hemoglobin_vector_residual_distinguishes_injected_direction(self):
         rng = np.random.default_rng(61)
@@ -300,6 +369,52 @@ class TestSpoofAwareFeatures(unittest.TestCase):
                 attacks.write_text(json.dumps(payload))
                 with self.assertRaisesRegex(ValueError, "do not match"):
                     run_spoof_aware_benchmark(**options)
+
+    def test_runner_scores_archived_features_and_rejects_mismatched_provenance(self):
+        rng = np.random.default_rng(52)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            model = root / "model.task"
+            model.write_bytes(b"model")
+            meta, predictions, features = {}, [], {}
+            for component in range(3):
+                for label in (0, 1):
+                    vid = f"{component}_{label}"
+                    meta[vid] = dict(video_id=vid, video_path=vid + ".mp4", label=label,
+                                     source_id=f"S{component}" if label else f"T{component}",
+                                     target_id=f"T{component}", scene=str(component))
+                    predictions.append(dict(video_id=vid, true_label=label, mean_prob=.8 if label else .2,
+                                            is_true_positive_fake=bool(label)))
+                    features[vid + ".mp4"] = (rng.normal(size=(2, 51)) + label,
+                                              rng.normal(size=(2, 10)) + label)
+            bundle = dict(video_meta=meta, clean_video_predictions=predictions,
+                          fold_models=[object()] * 3,
+                          video_to_fold={vid: int(vid[0]) for vid in meta}, baseline_signature="baseline")
+            expected = _feature_artifact_provenance("0_1", "variant_d", "baseline", model, 20., 10., 5., 720)
+            provenance = {**expected, "source_sha256": "fingerprint", "source_bytes": 123}
+            archive = root / "features.npz"
+            np.savez(archive, provenance=json.dumps(provenance), baseline=features["0_1.mp4"][0],
+                     spoof=features["0_1.mp4"][1])
+            attack_file = root / "attacks.json"
+            attack_file.write_text(json.dumps(dict(baseline_signature="baseline", variants={
+                "variant_d": dict(clips=[dict(video_id="0_1", clean_prob=.8, attacked_video_path=None,
+                                             auxiliary_artifacts={"spoof_features": str(archive)})])})))
+            options = dict(dataset_root="unused", model_path=model, attack_results_path=attack_file,
+                           results_path=root / "result.json", figures_dir=root / "figures", n_splits=3)
+            with patch("pulse_attacker._fit_frozen_detector_folds", return_value=bundle), patch(
+                "spoof_defense.get_multi_roi_video_signals", side_effect=lambda path, *a, **kw: {"path": path}
+            ), patch("spoof_defense.get_video_perimeter_rgb_signals", return_value={"perimeter": None, "fps": 30.}), patch(
+                "spoof_defense.extract_spoof_aware_video_features", side_effect=lambda rois, *a, **kw: features[rois["path"]]
+            ):
+                result = run_spoof_aware_benchmark(**options)
+                self.assertEqual(result["attacked_video_counts"], {"variant_d": 1})
+                self.assertEqual(result["feature_artifact_counts"], {"variant_d": 1})
+                provenance["baseline_signature"] = "stale"
+                np.savez(archive, provenance=json.dumps(provenance), baseline=features["0_1.mp4"][0],
+                         spoof=features["0_1.mp4"][1])
+                result = run_spoof_aware_benchmark(**options)
+                self.assertFalse(result["attacked_video_counts"])
+                self.assertTrue(any("provenance differs" in row["reason"] for row in result["skipped"]))
 
 
 if __name__ == "__main__":

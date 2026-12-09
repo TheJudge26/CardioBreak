@@ -18,7 +18,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 import re
 import subprocess
@@ -1649,8 +1649,14 @@ def run_pulse_attack(
     seed: int = 42,
     modulation_mode: ModulationMode = "additive",
     ffpp_dataset_root: str | None = None,
+    defense_features_dir: str | None = None,
 ) -> dict:
-    """Inject synthetic pulses into true-positive fake videos across Variants A-D and quantify bypass."""
+    """Inject A-D pulses and quantify bypass using frozen identity-disjoint folds.
+
+    ``defense_features_dir`` saves aligned spoof-defense features before temporary
+    FFV1 cleanup, allowing Step 4.2 to run without retaining the whole video cohort.
+    Feature extraction failures are recorded as skipped attacks.
+    """
     validate_modulation_mode(modulation_mode)
     print("Running adversarial pulse injection attack...")
     detector_bundle = _fit_frozen_detector_folds(
@@ -1666,6 +1672,18 @@ def run_pulse_attack(
         seed=seed,
         ffpp_dataset_root=ffpp_dataset_root,
     )
+    on_scored_video = None
+    if defense_features_dir is not None:
+        from spoof_defense import save_attack_spoof_features
+
+        def on_scored_video(video_id, variant, path):
+            return save_attack_spoof_features(
+                video_id, variant, path,
+                baseline_signature=detector_bundle["baseline_signature"],
+                model_path=model_path, output_dir=defense_features_dir,
+                max_seconds=detector_max_seconds, window_sec=window_sec,
+                step_sec=step_sec, target_height=target_height,
+            )
 
     if modulation_mode != "additive":
         injected_output_dir = str(Path(injected_output_dir) / modulation_mode)
@@ -1677,6 +1695,7 @@ def run_pulse_attack(
         step_sec=step_sec, bpm=bpm, amplitude=amplitude, target_height=target_height,
         keep_sample_videos=keep_sample_videos, purge_after_eval=purge_after_eval,
         resume=resume, seed=seed, modulation_mode=modulation_mode,
+        on_scored_video=on_scored_video,
     )
 
 
@@ -1700,6 +1719,7 @@ def _evaluate_pulse_attack(
     resume: bool,
     seed: int,
     modulation_mode: ModulationMode,
+    on_scored_video: Callable[[str, str, Path], dict[str, str]] | None = None,
 ) -> dict:
     """Evaluate a modulation mode against an already frozen clean OOF baseline."""
     clean_vpreds = detector_bundle["clean_video_predictions"]
@@ -1750,6 +1770,10 @@ def _evaluate_pulse_attack(
                         vid_id = clip_rec["video_id"]
                         if vid_id not in target_ids:
                             continue
+                        if on_scored_video is not None:
+                            artifacts = clip_rec.get("auxiliary_artifacts", {})
+                            if not artifacts or not all(Path(p).is_file() for p in artifacts.values()):
+                                continue
                         clip_num = next(i for i, target in enumerate(tp_targets, start=1) if target["video_id"] == vid_id)
                         retain_video = not purge_after_eval or clip_num <= keep_sample_videos
                         if retain_video:
@@ -1835,6 +1859,12 @@ def _evaluate_pulse_attack(
                         target_height=target_height,
                         tracked_coords=tracked_coords,
                     )
+                    artifacts = on_scored_video(vid, v, mkv_path) if on_scored_video is not None else None
+                    if on_scored_video is not None and (
+                        not isinstance(artifacts, dict) or not artifacts
+                        or not all(isinstance(p, str) and Path(p).is_file() for p in artifacts.values())
+                    ):
+                        raise ValueError("on_scored_video must return existing auxiliary artifact paths")
                 except Exception as exc:
                     skipped_by_variant[v].append({"video_id": vid, "reason": str(exc)})
                     continue
@@ -1855,6 +1885,7 @@ def _evaluate_pulse_attack(
                         "bpm": clip_bpm,
                         "modulation_mode": modulation_mode,
                         "attacked_video_path": str(mkv_path.resolve()) if mkv_path.is_file() else None,
+                        **({"auxiliary_artifacts": artifacts} if artifacts is not None else {}),
                     }
                 )
                 done_by_variant[v].add(vid)
