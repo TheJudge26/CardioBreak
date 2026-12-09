@@ -1,0 +1,37 @@
+{
+  "clip": "6-gt",
+  "windows": 13,
+  "metrics": {
+    "Green": {
+      "windows": 13,
+      "mae": 8.042634546593648,
+      "rmse": 13.479535203568233,
+      "mean_error": -4.3243148692548,
+      "correlation": 0.3560066155573257
+    },
+    "CHROM": {
+      "windows": 13,
+      "mae": 3.679508183204831,
+      "rmse": 4.817220174745314,
+      "mean_error": 0.2633431971514514,
+      "correlation": 0.777225174591738
+    },
+    "POS": {
+      "windows": 13,
+      "mae": 3.558808153158366,
+      "rmse": 4.713270294589287,
+      "mean_error": 0.39257300183895,
+      "correlation": 0.7852463023661597
+    }
+  },
+  "source": {
+    "path": "data/step42/ubfc_rppg/6-gt/vid.avi",
+    "bytes": 2196314128,
+    "sha256": "5c227280d523e7384aa0e0f8b7d91deb5b7e67643f057dde5644f14b39afe757"
+  },
+  "ground_truth": {
+    "path": "data/step42/ubfc_rppg/6-gt/gtdump.xmp",
+    "bytes": 77088,
+    "sha256": "bf3025e1690d213fef6f2836ece04be3adc5b84d34f13504ac84bffa359525ff"
+  }
+}

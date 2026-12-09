@@ -147,8 +147,9 @@ rerunning the corneal, H.264, window, or UBFC sweeps. `make attack` and
 
 The loader uses FF++ sequence IDs from filenames. Establishing disjoint people
 across repeated sequences would additionally require person-identity metadata.
-Synthetic tests verify grouping and evaluation behavior; real combined-corpus
-measurements and revised CIs remain pending the datasets.
+The supplied Drive was inventoried and contains DFD, UBFC, caches, figures and
+injected samples, but no FF++ c23 corpus. Real combined-corpus measurements and
+revised CIs therefore remain pending an approved FF++ c23 download.
 
 ### Spoof-aware counter-defense (Upgrade Step 4.2)
 
@@ -229,7 +230,13 @@ make attack-compare COMPARE_CLIPS=36 AMPLITUDE=0.8
 
 `make attack` retains `cache/attack_results.json` for additive runs and uses `cache/attack_results_multiplicative.json` for multiplicative runs, with separate output and ROI-cache directories. Resume checks mode, amplitude, and clean AUC; legacy results without a mode field are treated as additive. `benchmark_modulation_modes` fits the clean identity-disjoint detector folds once and uses identical targets and waveform/dither seeds in both modes. It compares bypass rate, full-baseline ROC-AUC/drop, and PSNR on clips successfully scored in both modes, retaining all other clean scores for AUC. Results include paired counts and per-mode failures in `cache/modulation_comparison.json`, with separate `_additive.json` and `_multiplicative.json` files. Temporary FFV1 videos are purged by default.
 
-The real additive-vs-multiplicative 36-clip comparison is pending. The Step 4.2 run staged DFD videos locally and measured additive A–D attacks; it does not measure multiplicative improvements. Synthetic pulse-recovery and mocked benchmark tests verify implementation behavior. See [the upgrade roadmap](docs/UPGRADE_ROADMAP.md) for status and subsequent steps.
+The real additive-vs-multiplicative 36-target comparison is complete using the
+staged DFD cohort and frozen Step 4.2 folds. The auditable comparison is in
+`cache/roadmap/modulation_comparison.json`; it records paired target counts,
+bypass, full-baseline AUC collapse, PSNR and mode-specific failures. The runner
+does not use synthetic or mocked metrics as research results. Multiplicative
+bypass is `33.3%`, `38.9%`, `33.3%`, and `30.6%` for A-D, versus additive
+`38.9%`, `38.9%`, `36.1%`, and `36.1%`, respectively.
 
 ### Compression-Resilient Pulse Sweep (Upgrade Step 3.3)
 
@@ -251,9 +258,17 @@ The function requires a `fold_model` or a `detector_bundle` plus matching
 `video_id`; this prevents a compression result from being treated as an
 independent detector evaluation. Synthetic verification covers the full
 four-amplitude × three-bitrate grid, real bundled-FFmpeg encoding, telemetry,
-survival aggregation, validation, and cleanup. No compression-survival
-research result is claimed until real attacked DFD clips and frozen detector
-folds are available.
+survival aggregation, validation, and cleanup. The real DFD runner writes
+`cache/roadmap/compression_sweep.json`: it evaluates all four variants across
+the four amplitudes and three bitrates, using one fixed original-model
+true-positive target per variant and recording that scope explicitly.
+The completed grid has 48 valid points and zero skipped points. Pulse recovery
+survived 12/12 A points, 12/12 B points, 10/12 C points, and 11/12 D points;
+detector bypass survived 0/12 for A, B and D, and 2/12 for C. Full per-point
+telemetry and provenance are in `cache/roadmap/compression_sweep.json`, with a
+compact validated export at `docs/results/roadmap_step31_step33.json`.
+See [`docs/STEP_3_1_3_3_RUN.md`](docs/STEP_3_1_3_3_RUN.md) for the complete
+methodology and reproduction commands.
 
 ### Variant D: Arterial Harmonic Pulse (Upgrade Step 3.2)
 
@@ -391,6 +406,12 @@ metrics = evaluate_ubfc_clip(
 
 Direct calls to `extract_video_rgb_signals` can set keyword-only `landmarker_reset_interval` to another positive frame count, or `None` to disable resets for fresh-extraction comparisons. Cache versions stay `3` (RGB), `2` (detector ROI), and `1` (landmarks). UBFC remains a heart-rate evaluation dataset.
 
+The original roadmap's `6-gt` recording was rerun from the supplied Drive data
+using the portable RGB cache. It produced 13 windows: Green MAE `8.043 BPM`,
+CHROM `3.680 BPM`, and POS `3.559 BPM`. The source fingerprints and complete
+result are in `cache/roadmap/ubfc_6_gt_result.json`; UBFC is not mixed into DFD
+classification.
+
 ---
 
 ## Option B: Run Full Dataset Pipelines in Google Colab
@@ -443,9 +464,12 @@ Run `make help` anytime to see every shortcut defined in [Makefile](Makefile):
 | `make figures` | Open saved PNG charts folder | Opens `$(DRIVE_DATA)/figures` |
 | `make ubfc` | Run 8-subject UBFC evaluation with 95% CIs | Reuses `rgb_signals` cache |
 | `make rppg-clip` | Evaluate one UBFC recording using RGB caches first; refresh tracker on extraction | `CLIP=6-gt`, Drive `cache/rgb_signals` |
+| `make stage-roadmap-data` | Stage the original UBFC `6-gt` recording and inspect supplied Drive availability | Writes local `data/step42` and `cache/roadmap/data_availability.json` |
+| `make ubfc-original` | Rerun the original UBFC `6-gt` recording from staged data | Heart-rate MAE only; writes `cache/roadmap/ubfc_6_gt_result.json` |
 | `make detector` | Run 5-fold identity-disjoint deepfake detector | `MAX_PAIRS=80`, reuses `m2_roi_signals` |
 | `make attack` | Run adversarial pulse injection bypass test | `MAX_CLIPS=2`, `MODULATION=additive` or `multiplicative`, `AMPLITUDE=0.8` |
 | `make attack-compare` | Compare both modulation modes with one frozen OOF baseline | `COMPARE_CLIPS=36`, `AMPLITUDE=0.8`, `MAX_PAIRS=80`; reports paired counts |
+| `make roadmap-evals` | Run the staged real DFD modulation comparison and H.264 survival grid | 36 TP targets for Step 3.1; four amplitudes × three bitrates per A-D variant for Step 3.3 |
 | `make benchmark` | Run corneal, bitrate, window sweeps & plot generation | Saves locally under `cache/` & `figures/` |
 | `evaluate_attack_under_compression(...)` | Sweep supplied FFV1 attacks through 2M/1M/500k H.264 and report pulse/detector survival | Requires amplitude-labelled inputs and a frozen fold model |
 | `make bootstrap` | Recompute 1,000 M2/M3 component CIs without full stress sweeps | Optional `FFPP_DATASET`, `MAX_PAIRS=80` |
