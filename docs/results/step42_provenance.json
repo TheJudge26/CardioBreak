@@ -1,0 +1,2291 @@
+{
+  "source": "https://drive.google.com/drive/folders/1FOFKjwQAWsqsZ958UAOtzy1g_iSNugil",
+  "source_videos": 160,
+  "source_bytes": 1347751950,
+  "baseline_signature": "5231a5d6aa3668fc2e4a71e5aa57e7ee49f04df486f7789a0ca1b83dbd31f293",
+  "original_clean_videos": 122,
+  "original_clean_roc_auc": 0.6685483870967742,
+  "original_attack_targets": 36,
+  "num_clean_videos": 116,
+  "num_clean_windows": 335,
+  "num_matched_pairs": 58,
+  "num_identity_components": 5,
+  "folds": [
+    {
+      "fold": 0,
+      "train_videos": 90,
+      "test_videos": 26,
+      "train_identities": [
+        "01",
+        "02",
+        "03",
+        "04",
+        "05",
+        "08",
+        "09",
+        "10",
+        "13",
+        "14",
+        "16",
+        "18",
+        "19",
+        "20",
+        "22",
+        "23",
+        "24",
+        "26",
+        "27",
+        "28"
+      ],
+      "test_identities": [
+        "06",
+        "07",
+        "11",
+        "12",
+        "15",
+        "25"
+      ]
+    },
+    {
+      "fold": 1,
+      "train_videos": 90,
+      "test_videos": 26,
+      "train_identities": [
+        "01",
+        "02",
+        "03",
+        "04",
+        "05",
+        "06",
+        "07",
+        "08",
+        "09",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "18",
+        "20",
+        "25",
+        "26",
+        "27",
+        "28"
+      ],
+      "test_identities": [
+        "10",
+        "19",
+        "22",
+        "23",
+        "24"
+      ]
+    },
+    {
+      "fold": 2,
+      "train_videos": 94,
+      "test_videos": 22,
+      "train_identities": [
+        "01",
+        "02",
+        "03",
+        "04",
+        "06",
+        "07",
+        "09",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "18",
+        "19",
+        "20",
+        "22",
+        "23",
+        "24",
+        "25",
+        "26",
+        "27"
+      ],
+      "test_identities": [
+        "05",
+        "08",
+        "16",
+        "28"
+      ]
+    },
+    {
+      "fold": 3,
+      "train_videos": 94,
+      "test_videos": 22,
+      "train_identities": [
+        "01",
+        "04",
+        "05",
+        "06",
+        "07",
+        "08",
+        "09",
+        "10",
+        "11",
+        "12",
+        "15",
+        "16",
+        "18",
+        "19",
+        "22",
+        "23",
+        "24",
+        "25",
+        "27",
+        "28"
+      ],
+      "test_identities": [
+        "02",
+        "03",
+        "13",
+        "14",
+        "20",
+        "26"
+      ]
+    },
+    {
+      "fold": 4,
+      "train_videos": 96,
+      "test_videos": 20,
+      "train_identities": [
+        "02",
+        "03",
+        "05",
+        "06",
+        "07",
+        "08",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "19",
+        "20",
+        "22",
+        "23",
+        "24",
+        "25",
+        "26",
+        "28"
+      ],
+      "test_identities": [
+        "01",
+        "04",
+        "09",
+        "18",
+        "27"
+      ]
+    }
+  ],
+  "clean_labels": {
+    "1": 58,
+    "0": 58
+  },
+  "scored_attacks": {
+    "variant_a": 35,
+    "variant_b": 35,
+    "variant_c": 35,
+    "variant_d": 35
+  },
+  "excluded": [
+    {
+      "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/07_06__podium_speech_happy__NMGYPBXE.mp4",
+      "kind": "clean",
+      "reason": "matched partner has no valid skin/perimeter windows"
+    },
+    {
+      "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/27_01__podium_speech_happy__S2YCUY48.mp4",
+      "kind": "clean",
+      "reason": "matched partner has no valid skin/perimeter windows"
+    },
+    {
+      "video_id": "DFD_original sequences/08__outside_talking_still_laughing.mp4",
+      "kind": "clean",
+      "reason": "matched partner has no valid skin/perimeter windows"
+    },
+    {
+      "video_id": "DFD_original sequences/13__hugging_happy.mp4",
+      "kind": "clean",
+      "reason": "matched partner has no valid skin/perimeter windows"
+    },
+    {
+      "video_id": "DFD_original sequences/24__secret_conversation.mp4",
+      "kind": "clean",
+      "reason": "matched partner has no valid skin/perimeter windows"
+    },
+    {
+      "video_id": "DFD_original sequences/28__podium_speech_happy.mp4",
+      "kind": "clean",
+      "reason": "matched partner has no valid skin/perimeter windows"
+    },
+    {
+      "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/27_01__podium_speech_happy__S2YCUY48.mp4",
+      "variant": "variant_a",
+      "kind": "attack",
+      "reason": "clean video or matched partner has no usable perimeter windows"
+    },
+    {
+      "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/27_01__podium_speech_happy__S2YCUY48.mp4",
+      "variant": "variant_b",
+      "kind": "attack",
+      "reason": "clean video or matched partner has no usable perimeter windows"
+    },
+    {
+      "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/27_01__podium_speech_happy__S2YCUY48.mp4",
+      "variant": "variant_c",
+      "kind": "attack",
+      "reason": "clean video or matched partner has no usable perimeter windows"
+    },
+    {
+      "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/27_01__podium_speech_happy__S2YCUY48.mp4",
+      "variant": "variant_d",
+      "kind": "attack",
+      "reason": "clean video or matched partner has no usable perimeter windows"
+    }
+  ],
+  "attempted_attacks": {
+    "variant_a": 36,
+    "variant_b": 36,
+    "variant_c": 36,
+    "variant_d": 36
+  },
+  "attack_mean_psnr_db": {
+    "variant_a": 54.349405817153304,
+    "variant_b": 54.34932170820005,
+    "variant_c": 54.348704116901594,
+    "variant_d": 54.35963132996295
+  },
+  "original_attack_config": {
+    "amplitude": 0.8,
+    "modulation_mode": "additive",
+    "attack_seconds": 15.0,
+    "feature_seconds": 20.0,
+    "window_sec": 10.0,
+    "step_sec": 5.0,
+    "seed": 42,
+    "target_height": 720
+  },
+  "original_attack_metrics": {
+    "variant_a": {
+      "num_attacked": 36,
+      "num_skipped": 0,
+      "bypass_rate": 0.3888888888888889,
+      "attacked_video_roc_auc": 0.613978494623656,
+      "auc_drop": 0.054569892473118276,
+      "mean_psnr_db": 54.349405817153304
+    },
+    "variant_b": {
+      "num_attacked": 36,
+      "num_skipped": 0,
+      "bypass_rate": 0.3888888888888889,
+      "attacked_video_roc_auc": 0.6094086021505377,
+      "auc_drop": 0.05913978494623651,
+      "mean_psnr_db": 54.34932170820005
+    },
+    "variant_c": {
+      "num_attacked": 36,
+      "num_skipped": 0,
+      "bypass_rate": 0.3611111111111111,
+      "attacked_video_roc_auc": 0.5900537634408601,
+      "auc_drop": 0.07849462365591409,
+      "mean_psnr_db": 54.348704116901594
+    },
+    "variant_d": {
+      "num_attacked": 36,
+      "num_skipped": 0,
+      "bypass_rate": 0.3611111111111111,
+      "attacked_video_roc_auc": 0.6061827956989247,
+      "auc_drop": 0.062365591397849474,
+      "mean_psnr_db": 54.35963132996295
+    }
+  },
+  "metrics": {
+    "clean": {
+      "baseline": {
+        "roc_auc": 0.6837098692033294,
+        "accuracy": 0.6293103448275862,
+        "false_positive_rate": 0.3275862068965517
+      },
+      "spoof_aware": {
+        "roc_auc": 0.69589774078478,
+        "accuracy": 0.6551724137931034,
+        "false_positive_rate": 0.3793103448275862
+      }
+    },
+    "variant_a": {
+      "baseline": {
+        "roc_auc": 0.6186087990487514,
+        "num_attacked": 35,
+        "targeted_fake_acceptance_rate": 0.37142857142857144
+      },
+      "spoof_aware": {
+        "roc_auc": 0.6212841854934601,
+        "num_attacked": 35,
+        "targeted_fake_acceptance_rate": 0.4
+      }
+    },
+    "variant_b": {
+      "baseline": {
+        "roc_auc": 0.6085017835909632,
+        "num_attacked": 35,
+        "targeted_fake_acceptance_rate": 0.3142857142857143
+      },
+      "spoof_aware": {
+        "roc_auc": 0.603448275862069,
+        "num_attacked": 35,
+        "targeted_fake_acceptance_rate": 0.42857142857142855
+      }
+    },
+    "variant_c": {
+      "baseline": {
+        "roc_auc": 0.603448275862069,
+        "num_attacked": 35,
+        "targeted_fake_acceptance_rate": 0.4
+      },
+      "spoof_aware": {
+        "roc_auc": 0.5909631391200951,
+        "num_attacked": 35,
+        "targeted_fake_acceptance_rate": 0.45714285714285713
+      }
+    },
+    "variant_d": {
+      "baseline": {
+        "roc_auc": 0.611474435196195,
+        "num_attacked": 35,
+        "targeted_fake_acceptance_rate": 0.2857142857142857
+      },
+      "spoof_aware": {
+        "roc_auc": 0.6132580261593341,
+        "num_attacked": 35,
+        "targeted_fake_acceptance_rate": 0.34285714285714286
+      }
+    }
+  },
+  "paired_auc_gain_bootstrap": {
+    "sampling_unit": "connected_identity_component",
+    "num_components": 5,
+    "n_boot": 1000,
+    "seed": 42,
+    "confidence": 0.95,
+    "training_refitted_per_draw": false,
+    "scenarios": {
+      "clean": {
+        "point_estimate": 0.012187871581450516,
+        "ci_low": -0.0016528925619834212,
+        "ci_high": 0.04207608969513721,
+        "std": 0.01135284473042507,
+        "n_units": 5,
+        "n_items": 116,
+        "n_boot_valid": 1000,
+        "ci_level": 0.95
+      },
+      "variant_a": {
+        "point_estimate": 0.0026753864447086606,
+        "ci_low": -0.02771478961955154,
+        "ci_high": 0.07226771092915629,
+        "std": 0.024527523208191595,
+        "n_units": 5,
+        "n_items": 116,
+        "n_boot_valid": 1000,
+        "ci_level": 0.95
+      },
+      "variant_b": {
+        "point_estimate": -0.005053507728894235,
+        "ci_low": -0.02921597633136086,
+        "ci_high": 0.038432133327764406,
+        "std": 0.01669806333046009,
+        "n_units": 5,
+        "n_items": 116,
+        "n_boot_valid": 1000,
+        "ci_level": 0.95
+      },
+      "variant_c": {
+        "point_estimate": -0.012485136741973824,
+        "ci_low": -0.03418557885665047,
+        "ci_high": 0.03816178446654128,
+        "std": 0.017038049262108473,
+        "n_units": 5,
+        "n_items": 116,
+        "n_boot_valid": 1000,
+        "ci_level": 0.95
+      },
+      "variant_d": {
+        "point_estimate": 0.00178359096313907,
+        "ci_low": -0.016859504132231362,
+        "ci_high": 0.054209183673469385,
+        "std": 0.016699711307372394,
+        "n_units": 5,
+        "n_items": 116,
+        "n_boot_valid": 1000,
+        "ci_level": 0.95
+      }
+    }
+  },
+  "source_fingerprints": [
+    {
+      "id": "1orbcXVlOy2Hled4U11wOVwwip7wbV9fD",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\01_04__hugging_happy__GBC7ZGDP.mp4",
+      "bytes": 8246897,
+      "sha256": "837118bf1f48b4ea4b34b2d1f177010ddcd124ef7966cfa957f20e05fa937428"
+    },
+    {
+      "id": "1nnQ8NA26luG-FKAgwqxAL9BU4UkPHvs5",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\01_04__talking_angry_couch__0XUW13RW.mp4",
+      "bytes": 11514472,
+      "sha256": "824b395c4379ba2b3e21086c7f99b1665d032d99f9e2a7871e9e7386c2362338"
+    },
+    {
+      "id": "19JZnvNdjrXXudeiWwdmO8NTzeV4FJP20",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\01_27__talking_against_wall__ZYCZ30C0.mp4",
+      "bytes": 3510570,
+      "sha256": "2b96ce7539aa7a8d364fdf6d145597bc1ee91da69d3dbe48494a4e53e376fdae"
+    },
+    {
+      "id": "1zDQFE7_rtewcIfmL0bWUkE57xPDKuvfp",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\02_13__kitchen_still__2YSYT2N3.mp4",
+      "bytes": 8030671,
+      "sha256": "1986077a75f9527a0468f73ae8663022b9c3eade6cf6f2855860a117656b7ba1"
+    },
+    {
+      "id": "1zWMGHt_LCHk_e3KLYoFpgEtV-GJfXXIx",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\02_13__meeting_serious__CP5HFV3K.mp4",
+      "bytes": 6382424,
+      "sha256": "1f33dc1931f4b3470cf0e6528e43341ebf56d038c5fbc581f328a4870f92fada"
+    },
+    {
+      "id": "1EISGxMYo0ukxImXJHLAH03AMD8KJNDQt",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\02_13__outside_talking_still_laughing__2YSYT2N3.mp4",
+      "bytes": 6478202,
+      "sha256": "cb86a2ef469bb275e3ed418ccc7d0755f58b856010d1958cd788b40c6927f83e"
+    },
+    {
+      "id": "1JOGCYvUOlWxHwrNd16kfC9wemIJe4GPb",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\02_13__secret_conversation__PLNVLO74.mp4",
+      "bytes": 5760859,
+      "sha256": "50ee25216c73254a99709bdccfc716ae31d98862efa42f725b40a3fd6ca62f1f"
+    },
+    {
+      "id": "1eBAZDhYk3NNgrORfT5QtHNlx69uoIw6n",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\03_13__hugging_happy__GBYWJW06.mp4",
+      "bytes": 16201110,
+      "sha256": "96e8bb6a80bd3fd17410b74088706bc86ecfb68c70cf29568d06ac5b06f456e4"
+    },
+    {
+      "id": "1oBJoGqQ4ZJu__wLTVZFJ9_X8GG3Z4oIj",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\03_14__kitchen_still__Q9NSXM88.mp4",
+      "bytes": 9174941,
+      "sha256": "c3e44d47f9317655d6dcd6ecbfe33a320cd697858fdc33ef2ed9c03df2fe6f27"
+    },
+    {
+      "id": "1X9OzitwwJBK3JYnyoin32h0Dv8gLOwZa",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\03_14__podium_speech_happy__Q9NSXM88.mp4",
+      "bytes": 7473557,
+      "sha256": "633ce0f290dd0ff4bc125754ad51d718cc2452e18cdc9dfdcd0a3606cb1a6a86"
+    },
+    {
+      "id": "1jfF_Fhzo-1fwtkbhfjA4tLDYQ4ZsF-89",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\03_20__secret_conversation__61SVZ2J7.mp4",
+      "bytes": 6766792,
+      "sha256": "13cbaf2735b13d63a3baf22010143e451db53ee8cfb433dd5b5caf6a374f2041"
+    },
+    {
+      "id": "1_f8wnmwSnuSpNunfrnBp2GnrEaJ8Wo8W",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\03_20__talking_against_wall__9NFWR304.mp4",
+      "bytes": 5275990,
+      "sha256": "a5da9c7ed5d3ee700ebe786b5645f450cfbe8893972e74e4679f2321a6a8a3bd"
+    },
+    {
+      "id": "1yzX_TDoSYxC8l0bSxBHDPNhAVHxrXUOZ",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\03_20__talking_angry_couch__61SVZ2J7.mp4",
+      "bytes": 19961203,
+      "sha256": "ac0e0074390d769bb7e72bdf1da9b46631d90d22490b51c7f2e46cdea0edcace"
+    },
+    {
+      "id": "1EnOXnrqV0yjX0ZHHobhqnugL9HWe7rgN",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\04_01__outside_talking_still_laughing__0XUW13RW.mp4",
+      "bytes": 6411444,
+      "sha256": "c490aae27e5a5e5472efd92f0377dba58520fc0cf005726cf03a94aacdc51f90"
+    },
+    {
+      "id": "1hfrkIZ_ypS4yutAhqLtsE7wqsiOcllkI",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\04_01__podium_speech_happy__6I623VU9.mp4",
+      "bytes": 6946985,
+      "sha256": "81ffd025d3ef8d19a075c0c2e56ca20062038d3e189a00d37d15899d87f07363"
+    },
+    {
+      "id": "1mryquPn8dUFFuYc6bJxxsdCB_GXTYGRh",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\04_01__secret_conversation__6I623VU9.mp4",
+      "bytes": 6363577,
+      "sha256": "8d3fe07cd3803b45b408462c02ffc812482da16687210e2ef15f63f1b3d04745"
+    },
+    {
+      "id": "1LREYlZArz1a82ZAMXUsc3M0L7Qn4Vtrc",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\04_18__kitchen_still__NAXINA1N.mp4",
+      "bytes": 8072271,
+      "sha256": "7b641eefd29629bb1763974d92611a4192715416c3b0752b0eabcff5ea73147c"
+    },
+    {
+      "id": "1rPTlEK6Ty6fbAtnWUwMEz2b8FKjQ8gfl",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\05_08__kitchen_still__LVIZ2X8P.mp4",
+      "bytes": 6078580,
+      "sha256": "ef0b37df0a9871c3a9a673e9e4538597e23d3acd4b4b01c15128179f76a416bd"
+    },
+    {
+      "id": "1mWmJn8HR_721zVTpJhlKePW3EWzXGvlu",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\05_08__talking_against_wall__PRBCE28Z.mp4",
+      "bytes": 4705888,
+      "sha256": "aa1a507e0c9086af9b1f45b1539ffc92214a6e538ac32f368dfd8b339f7b0066"
+    },
+    {
+      "id": "10r6jORs20QHAmk0kNFEFtTTJNoeTpR4U",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\05_28__podium_speech_happy__2DK5X0Y0.mp4",
+      "bytes": 8141365,
+      "sha256": "a724cdf68bc5208e3f93e2c3b628e06010fa99202276dc32ad3b843ba4c2e30f"
+    },
+    {
+      "id": "1VCCCsWwNP3AJeqg_LbG52sEsY5qkAJ8Q",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\06_12__hugging_happy__3K21NFNM.mp4",
+      "bytes": 10673257,
+      "sha256": "feea60a000df125adb8fb552e8dd7c27062663e53100911d460b3cfd7b1dd98c"
+    },
+    {
+      "id": "1kZlCjaPOeFUsAftfM7FYSWfdpxl-lfwr",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\06_15__kitchen_still__QRCD27P8.mp4",
+      "bytes": 7091708,
+      "sha256": "699ddf2a1115e9b01baa6ab89bac392da274649315d95792ddab3c061ed2adc3"
+    },
+    {
+      "id": "1MDzP5uCyZ7dE22Yvk85xxxs8OdQv5yG-",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\06_25__outside_talking_still_laughing__MI9BDQ7M.mp4",
+      "bytes": 4407516,
+      "sha256": "93ca8d4c34232631b69d25c24ec086848521fdb7eca9ba973fa1bc1ea0c49296"
+    },
+    {
+      "id": "1FH1LUYM6-dDqZYI9Uru6oyL1qrp0eMoq",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\06_25__talking_angry_couch__MI9BDQ7M.mp4",
+      "bytes": 14027249,
+      "sha256": "b8c0d4a9321ccf63684242ae4ab4432ed98cda84bf995671fa55781b9b5bd810"
+    },
+    {
+      "id": "1MKN0Mx2QrxqUs0IzOd9dhY0zBULPGMmZ",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\07_06__podium_speech_happy__NMGYPBXE.mp4",
+      "bytes": 7574598,
+      "sha256": "803a66620d6bd51b838977af71c66483cef3a2f46b9ff20d3ab54fdab897af13"
+    },
+    {
+      "id": "1RuKcWiWZPwZyzHWGRDYUx8lIWwp43FwY",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\07_12__secret_conversation__1MSOAVLL.mp4",
+      "bytes": 1462171,
+      "sha256": "0ce4a7ae4c15612d94c37ff2757b935252998dc9ffdafad54d0b06e22831562c"
+    },
+    {
+      "id": "1EaaYQXy5cqN2Q6aAS_gkOi1cS8Ihu5LR",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\07_12__talking_angry_couch__88BSFG9O.mp4",
+      "bytes": 10572181,
+      "sha256": "6a92f96036239c6604462b6dab58d59f51765637f7c924f773b9da9a076b0855"
+    },
+    {
+      "id": "1fwPdlJaSJAe1ogHdm_0p5_2ynH-JswrQ",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\07_15__kitchen_still__9Z2MLKVX.mp4",
+      "bytes": 6235361,
+      "sha256": "f0eaeeceb04c7c44d505092e7e95e8cea78f086fef53a84207e3ef881a046d3c"
+    },
+    {
+      "id": "1iNpdZCEX79FBCKbyGS-DucU4ew-YJ4np",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\08_05__kitchen_still__UNN7ZGKO.mp4",
+      "bytes": 6453245,
+      "sha256": "fddfc6044aacb73653bad61297bf7c6905de1e290eecad5310ce6a2c54dc0601"
+    },
+    {
+      "id": "1ak4yxjbOXHaNOHohVtvZik2ZUsdYHYU7",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\08_16__talking_against_wall__8Q7JCS95.mp4",
+      "bytes": 5547953,
+      "sha256": "18143acf2aece6632d596fdc97e002ac3495fa710a76adc1958d510624aae323"
+    },
+    {
+      "id": "1xryuyrqZhO6oJkCZt0b9NEfkNmkQlNTl",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\08_28__outside_talking_still_laughing__8BC35RFU.mp4",
+      "bytes": 6984401,
+      "sha256": "6cec2581b56a4d2726589554d26731c50df9a8c5f45095823aa8ef93f2c2c2c8"
+    },
+    {
+      "id": "1KT1dNM8c4Ub7r6goLBrnLVP3vpXbrdcs",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\08_28__podium_speech_happy__KXO8S7OP.mp4",
+      "bytes": 9385502,
+      "sha256": "d633d270ff54a6b9704eba21d0f3ed4fe9b93c1c50fdcc917d13a9ca7f9d1607"
+    },
+    {
+      "id": "1xcCzBlcOl8F_4RGFY30Bx-bFPeVAJ5Ys",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\09_01__talking_against_wall__O8HNNX43.mp4",
+      "bytes": 4021090,
+      "sha256": "405e6b2e09898185c9139720be829a3e2a8e365a748ae27aaee6a2cd20584ec2"
+    },
+    {
+      "id": "1jS1QgkYzSlk27AbCGLfNbtN-IqJZBly6",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\09_01__talking_angry_couch__P70H1JB0.mp4",
+      "bytes": 11693408,
+      "sha256": "89bb09ed9c3dd97546d7856b1595854b70a0acae643e9c0b9a5d579a4530d481"
+    },
+    {
+      "id": "12yYJKDgJBCf_Z-9MhwIK-dSHiZIuT4jz",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\09_18__outside_talking_still_laughing__3VP8836C.mp4",
+      "bytes": 6602928,
+      "sha256": "f14e1f692654c4e5a770c1e80a51ee69eb0a0d9401e603c8e6dbee345be99284"
+    },
+    {
+      "id": "17XLmCSvFJiXz9gFaWRokgL9cvtjCy9iC",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\10_22__kitchen_still__J2HR5HKH.mp4",
+      "bytes": 6109530,
+      "sha256": "0661d75cf55d328d9cd4b8b2666fe184044f4e22e8e508becffbc23af733dc37"
+    },
+    {
+      "id": "1PJP53flaGN3PORvwtegSZmj2D9vvdlsA",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\10_22__podium_speech_happy__EHARPYBT.mp4",
+      "bytes": 6670510,
+      "sha256": "88ac362eda327d46ca8e01ac57083035dd7691d9172d13b97d1053bd2aa8dc93"
+    },
+    {
+      "id": "1GE5Z8HFNEQRgS8gDDkqMZSB8UihPHhxZ",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\10_23__talking_against_wall__W02WYPCX.mp4",
+      "bytes": 4832040,
+      "sha256": "3b96b4ae8448d23a591ff503fda7656b8c5cf227cb4bd610b7802a5938965cb7"
+    },
+    {
+      "id": "1-lbkDzVJKbqYQ8NmonxFNbEunj6I0_TS",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\11_25__podium_speech_happy__JX0SAMTC.mp4",
+      "bytes": 8588934,
+      "sha256": "201b5a4b1c3252baf878ca0f21516d50d327ec2635388536e130d40e967a0911"
+    },
+    {
+      "id": "1RA2gZXbMznwAaIiOD699fP9lbrOc085L",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\12_06__hugging_happy__3K21NFNM.mp4",
+      "bytes": 13928095,
+      "sha256": "391eaf0f6167f02f7eb190e837bea263748edd57e2e6cf51fbc29560fdbe38f3"
+    },
+    {
+      "id": "1RJHjmh14_M37Pj-8paoCFgswBeS5FmIv",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\12_06__talking_against_wall__3K21NFNM.mp4",
+      "bytes": 4830149,
+      "sha256": "e6de8e0451424d09aafeb08fddd31d57ad7a129982daa16e34b3929e34d0d591"
+    },
+    {
+      "id": "1EuR0VE4_GC-TW35ciFGWvKD4iAnfj2Xw",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\12_15__kitchen_still__RK17XFJ9.mp4",
+      "bytes": 5888016,
+      "sha256": "6dbc9173404eb52a9af94cc6a881de4500184c5c1af2c23c3014c35e5ae844ef"
+    },
+    {
+      "id": "1zcntsdf3NTz7Wayfpf-RBsGYELcv1-Do",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\12_15__talking_angry_couch__RK17XFJ9.mp4",
+      "bytes": 15500549,
+      "sha256": "bff0605f838505219476f718c0a887284777fbd628cdf4d870c9383b327b0d29"
+    },
+    {
+      "id": "1Qafdyo30BqD71MFpkOlMuEl3BfATJ500",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\13_14__hugging_happy__KMQ3AW6A.mp4",
+      "bytes": 17657337,
+      "sha256": "7fa1a0e79c12594ae17fa0d42369a34eb066ded1efcd9ef521cfebb5365df899"
+    },
+    {
+      "id": "1aFY3E9DnwtEVa7B7v0HEr5RJe4IqLGQI",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\14_26__outside_talking_still_laughing__ILLP29ZH.mp4",
+      "bytes": 9296338,
+      "sha256": "cc9e95cd74172ab30c51677ce601e363ba681e9b9239d31449bdbb4a49aed502"
+    },
+    {
+      "id": "1OAz2OBJYjTAi8-hgZjG6BXqYLR5yX1CD",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\15_06__podium_speech_happy__QRCD27P8.mp4",
+      "bytes": 9223593,
+      "sha256": "13359aad135266681361dfe5031af7e899859346f58a5437945e59ed7e8f2631"
+    },
+    {
+      "id": "1PfiqyHPSQ7Oe84KwrX7BWj2gho5B52kW",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\15_07__outside_talking_still_laughing__8MEZ98NR.mp4",
+      "bytes": 6873458,
+      "sha256": "bb5cf629f9a045ed597bf97170228f5815e4343070299b691993b4090896ea82"
+    },
+    {
+      "id": "133y6w6pFKAzGYdV6FvIWOZWAkmOCLf8m",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\15_25__talking_angry_couch__FF95NMIQ.mp4",
+      "bytes": 14417072,
+      "sha256": "782c991eef43eff2dcb996aecf9125b32354e8b7df498d68c8fa0545130fd7bf"
+    },
+    {
+      "id": "1-BM3IhP5_fw0iweeOsML_rnOBdXvYifo",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\16_05__hugging_happy__053HPS1G.mp4",
+      "bytes": 9808765,
+      "sha256": "92287552b3d338a7c82536c635f5c69b4342342e8048b83fa7f2c21a909ee57d"
+    },
+    {
+      "id": "1QP8Qe_Uo14PTTamyXTt7TW4dkdtCcTLw",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\16_05__podium_speech_happy__053HPS1G.mp4",
+      "bytes": 10448285,
+      "sha256": "207c94a18d10c375e3b1e31bd43994e17862b2f7606e0b04cc4371427234a3cc"
+    },
+    {
+      "id": "1n1bKTxU_5OleBQ_i-L_ptPdg2NV4GmZq",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\16_08__talking_against_wall__8Q7JCS95.mp4",
+      "bytes": 7655358,
+      "sha256": "6b2f22cc5e58cb9bf921fc7ecb21d4fadc0405f719f596ffc28433caba82c7d7"
+    },
+    {
+      "id": "1zWUM6Ez1Za2SCLalKXSupbgMdx6Y9S0Y",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\16_28__kitchen_still__U757192N.mp4",
+      "bytes": 5226556,
+      "sha256": "8f8cabdc7d00a3f42930dbd76b4d1c954ac64576120ec74cdd518d1fd9d31067"
+    },
+    {
+      "id": "1XJTSfQB47G-zjxnQ1ZE2rx_xwJG_J5aD",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\18_04__secret_conversation__6J3ZFEJQ.mp4",
+      "bytes": 10351426,
+      "sha256": "baf851ed3e9d087efb856a3760bfef1e02824d640bcc8c18b394a2a0df635949"
+    },
+    {
+      "id": "1bmUI1Z9LwMYJKgTVhxGop0XM6agNeQe2",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\18_09__outside_talking_still_laughing__3VP8836C.mp4",
+      "bytes": 9889370,
+      "sha256": "06acabb88ba577e653b513b504754053704aece2f577c4424ec9f5c726030170"
+    },
+    {
+      "id": "1dp6AOGtRy3-XLwcDYpR7C-ad9516HJJu",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\18_27__talking_against_wall__NYHE8D0J.mp4",
+      "bytes": 8047402,
+      "sha256": "cb6e0df51ec855037e1682ef26abecae222a8da7c4363d111d98a53e1fae4693"
+    },
+    {
+      "id": "13reH85Cy3qoRPjCXSnmoI0kNsZ_cprD_",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\19_24__podium_speech_happy__OF8LF68K.mp4",
+      "bytes": 6004578,
+      "sha256": "40c42d3aa1a2a9b4ba4676a5d2f7a598c54a92dd63357715584f6bd497500d9f"
+    },
+    {
+      "id": "1NmhZBLQ9LyD2kQxEWXhZUuh6KoJfVJls",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\19_24__secret_conversation__DL7X7M6I.mp4",
+      "bytes": 1219838,
+      "sha256": "d1f71bf0514c31369631d5ab3e86d6e90bf91476887655b6fb2db3b8e44433ee"
+    },
+    {
+      "id": "1MsWUyq657dqx7Ij7WLEr1VbkFgkjizFx",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\19_24__talking_angry_couch__W1DEM0XM.mp4",
+      "bytes": 15270293,
+      "sha256": "bf5afeb260f023afd4c3d01ec6f53d6bff40d1a56487793d204cde81eb23c1a9"
+    },
+    {
+      "id": "11Fhev6ya4L-kZIKw6nXXaV8AeeLwCwNQ",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\20_26__kitchen_still__34DJQS3E.mp4",
+      "bytes": 5531501,
+      "sha256": "f890abd383f58e00437d8110eac25e795749213c2036cf79b2d367da3a6b97d7"
+    },
+    {
+      "id": "13i947tPxUphhbPkjGIRWcKjGdo2p7AY7",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\22_10__kitchen_still__J2HR5HKH.mp4",
+      "bytes": 5103519,
+      "sha256": "76af2cc7f1b8a6bf4548fbd13ef235ce64c5ec74059dec1cbd67484647e95c04"
+    },
+    {
+      "id": "1WivkK8XBZXxPGbrFnxh6POBzXJ4OEXjK",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\22_10__outside_talking_still_laughing__J2HR5HKH.mp4",
+      "bytes": 3357770,
+      "sha256": "fd7f4e5a2a493f8ae24e67c19f7e8aaefe3d4a0bd94137ae89799dd39e4df13b"
+    },
+    {
+      "id": "1YbtXozAgJVejWeetapyvMnfnomEF_G--",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\23_19__kitchen_still__WHQ1229T.mp4",
+      "bytes": 7730667,
+      "sha256": "fb603f34e467c89c0f9a45f75b22bf07b38ce852c11e1d54d4241eeed93cb050"
+    },
+    {
+      "id": "1gJvJAlFtF-0kPpCwpX9WHPJHoOTIg4zF",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\23_19__podium_speech_happy__D1K19NUP.mp4",
+      "bytes": 6875248,
+      "sha256": "1659de8a7b99220ffed7940f7d925649dbc1d83bfb7ea53a8537a6109a53a9cf"
+    },
+    {
+      "id": "13Z9oZkaLB69Yd3Dc4f0GLR6KQ9J5d8tp",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\23_24__talking_angry_couch__MDSDXSNU.mp4",
+      "bytes": 11260823,
+      "sha256": "c674a34ed5134860ed5a4b7e96878a338b3b53ff3c7331d5c68af4eac2e0a0e9"
+    },
+    {
+      "id": "1eEQ67FJH_63wbFKaajhohWHZXR7wwFQx",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\24_19__outside_talking_still_laughing__RKQTC50P.mp4",
+      "bytes": 5419633,
+      "sha256": "20a7d24fac739a89a1a8b0f42503dbc207c2f2eb70f9f14d4c13462e2a3ab9be"
+    },
+    {
+      "id": "139GjhvpPS7vj0iiMk_BsPPE0Ug6l_rXa",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\24_19__podium_speech_happy__QD5K7BP2.mp4",
+      "bytes": 8723428,
+      "sha256": "937a0c56088daceb8c20af1c6bb37334656b33eec23e1efd94daa8826c98ad72"
+    },
+    {
+      "id": "1aOJJ60Zu-hs_pr1UKqnTB_RxrUVS8Z5D",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\24_19__secret_conversation__LVZNRK9S.mp4",
+      "bytes": 2815696,
+      "sha256": "858e8861b76b54a44c9af6db578853ed9bab397bccf6d2cba25bc31d016a2181"
+    },
+    {
+      "id": "1L31B25_Bkwl6-3qWrO1cDAn0C40D73Zf",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\24_23__kitchen_still__MDSDXSNU.mp4",
+      "bytes": 5895810,
+      "sha256": "272b77ece7c18d6499a6da9dfd7144b42dc905d04ba9e143c9b0ffd86f6ce8f0"
+    },
+    {
+      "id": "1fydK7mW0aD-NYzWN8CKbrdLimkmqprYT",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\24_23__talking_angry_couch__MDSDXSNU.mp4",
+      "bytes": 12689167,
+      "sha256": "4a05ad7071d48fb2b258fa0ab7164812944460d336966d1b5585edc7fe10bc01"
+    },
+    {
+      "id": "1XkaxD5mS29n3pMHquW2pzsHzqSS3uDyV",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\26_13__outside_talking_still_laughing__CJALTDKT.mp4",
+      "bytes": 4783978,
+      "sha256": "ef199b84a887ba414fa7b3d3bf7acf0f7e0893232196eba6f4dad70eb9d44319"
+    },
+    {
+      "id": "1tpFNi8y_icT5JamPTtZte3nfautmAKzP",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\26_13__talking_against_wall__DZP10XW4.mp4",
+      "bytes": 9402393,
+      "sha256": "b873988d178e3958639ff72297719e5334c3d69cfc4f4aaf3b731110c616445e"
+    },
+    {
+      "id": "1VTIqNoo132UqX6aibqy9_MHLU869idRi",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\26_14__secret_conversation__ILLP29ZH.mp4",
+      "bytes": 8801317,
+      "sha256": "ea5de82733546b229eeeb159ccd5a73c7d395af61dd5989269be967452fb73aa"
+    },
+    {
+      "id": "1N6RblpC85UInt5nP67p4Eqe_NMDALc6I",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\27_01__meeting_serious__ZYCZ30C0.mp4",
+      "bytes": 6390175,
+      "sha256": "f92613d7e4ca7cba05c289f39228938254976c1d6e584882a0c3d6d4befa4873"
+    },
+    {
+      "id": "1bxlcky927YiZJTG2Vh37gGoew8q23OSN",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\27_01__podium_speech_happy__S2YCUY48.mp4",
+      "bytes": 6240211,
+      "sha256": "743bc9943ac9f7fe3d8560c3f409786557f8303b8ae85a7902354318dafe6ebe"
+    },
+    {
+      "id": "1-lJxFNW6KhJUOzZHsm0yVAyvjcMRCUME",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\27_18__hugging_happy__NYHE8D0J.mp4",
+      "bytes": 16028354,
+      "sha256": "72ee8e3a0ac7824c68b3dec3ed4cd04fc1a4128a09c9af6fd485d414bfe293b9"
+    },
+    {
+      "id": "1uUCUr4p2QsDr9sP9OX6CKQ3uQGtIPs-U",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\28_05__secret_conversation__V20UNLJ5.mp4",
+      "bytes": 564883,
+      "sha256": "361a6a669711bb6c9eadc5ca81a6655f8a5f12118a0ae1249b2456a6883ba934"
+    },
+    {
+      "id": "15v-fDy5RUBGnt1RWfRVx5SN-qboRn2xM",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\28_05__talking_angry_couch__V20UNLJ5.mp4",
+      "bytes": 15474297,
+      "sha256": "7c763ea187730aac0a80ae9f943a82b1d6c7770fd8e36567bb8caac23460ac61"
+    },
+    {
+      "id": "15OnG0EIf7DmS-11uKjcDZm0BVBZL1RlB",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\28_08__kitchen_still__HIOU8Z8I.mp4",
+      "bytes": 7495451,
+      "sha256": "a03548ea047e4c02ef54c44a4e1d5a85934616cb1a1f8d2b9e3c8ebe1134b044"
+    },
+    {
+      "id": "1Jdj0oEt_WLGbF8I7FW_xNq8lMH01JVc-",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\28_08__outside_talking_still_laughing__GQN9WHLD.mp4",
+      "bytes": 5999729,
+      "sha256": "7ef6d39282f033ffe1dd6ceb19cd09c2aabaa17832026a4924d9ab1a22b66125"
+    },
+    {
+      "id": "1K7hfGA1BvYmLJO_gstHjCBpPgPCQkxB8",
+      "path": "data\\step42\\dfd_dataset\\DFD_manipulated_sequences\\DFD_manipulated_sequences\\28_16__podium_speech_happy__ZA8XJIE9.mp4",
+      "bytes": 7660839,
+      "sha256": "cf8a0e7144dc25621b7ae5fbe636bbce6acc8920821b6d0a8cca41152f63ad4f"
+    },
+    {
+      "id": "1ikb00rN2RlHWknZVY2IjbMXMM4oPtun3",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\01__hugging_happy.mp4",
+      "bytes": 11353075,
+      "sha256": "ec93a5bdafd423708a089b67d11f3921339abbaca2456d9482beb463aa219e3a"
+    },
+    {
+      "id": "1Uq01Y1IJPcEbX3uA-2eFCylmL3vzYtrs",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\01__talking_against_wall.mp4",
+      "bytes": 3481889,
+      "sha256": "7a07396243048d576de18f21e66f50876a021c4f1ff2114118e71c3a810bc305"
+    },
+    {
+      "id": "1fwi273FSkm-KCRH_rOdFbcI0UYlBzUbW",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\01__talking_angry_couch.mp4",
+      "bytes": 11739146,
+      "sha256": "063b763c6d8a9054e7e8ecda3035888f750fd4de11ed55bd74f124ac8ee3445c"
+    },
+    {
+      "id": "1MvFGdZAWa0KuiPMakp2lbnMkkOdQV8F7",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\02__kitchen_still.mp4",
+      "bytes": 8032118,
+      "sha256": "0af09f0d11dd2f6756859bcca4ff8b52c5395e63def8d2686ddda7252b4bda15"
+    },
+    {
+      "id": "1WR3QKCFafXEEx4okxV0dM0IRa-NksWDc",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\02__meeting_serious.mp4",
+      "bytes": 6321560,
+      "sha256": "885eafd8f278f61f30a0f239462362aab8ef0f76be88bbbe72768d22bbc904ab"
+    },
+    {
+      "id": "1K1jeHy8PbyPqavrxDwNSgelbwoPpTH7c",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\02__outside_talking_still_laughing.mp4",
+      "bytes": 6533035,
+      "sha256": "a7c333031d0ef0b661da707093f9a0c45c44e7cc78a3ba476fa6ccb9a1e1aeaf"
+    },
+    {
+      "id": "1EIpoYiX03AnnC9vxGcxTw6054Jp1sIq_",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\02__secret_conversation.mp4",
+      "bytes": 8558229,
+      "sha256": "52fe3322651feb82f945e071a1fb8593a274592ae137658acffa9cfd5ac0f9e8"
+    },
+    {
+      "id": "1cgSJBh_9tXOK9zyTqCECKS0knyC3xTlW",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\03__hugging_happy.mp4",
+      "bytes": 16235828,
+      "sha256": "95e64235a4525acd8fef56a05f791db800f35a7858c976ebdae75f88225eb14e"
+    },
+    {
+      "id": "1Yz2ga3gosf-L005dCGXQmNMTZj1ctJLC",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\03__kitchen_still.mp4",
+      "bytes": 9183084,
+      "sha256": "f90362ed540beb92b967973846977b549296814b1071eb60f831ee7255c71bbb"
+    },
+    {
+      "id": "13-1oVv8F01MFl9fP-IwIqEaVQFQxUpSq",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\03__podium_speech_happy.mp4",
+      "bytes": 7501324,
+      "sha256": "b58412b5248bd699a6f8dec2e330812da9401660129978bd88189f9aacb05472"
+    },
+    {
+      "id": "1RIZHb1ZuGlMlKqY2TNglHz_N34Z3jpOX",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\03__secret_conversation.mp4",
+      "bytes": 7313714,
+      "sha256": "c0b99ac94574ee1b2ef32f2873e7f921e58d140e30348e9cd6f3f7ef3949580a"
+    },
+    {
+      "id": "1qC4Me9PZSLnbennqKYqK594qjZBmhyHE",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\03__talking_against_wall.mp4",
+      "bytes": 5243362,
+      "sha256": "f88caf6a185123cceff325a604ba04116512f5768c29da1baa372604a7a1d048"
+    },
+    {
+      "id": "1dCdySnL6-foGvK6g1aR_2vJZ-arB5w8L",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\03__talking_angry_couch.mp4",
+      "bytes": 19988176,
+      "sha256": "8ce21f8fca8cd64140124d91bb72d153c70a1444bf66e6a0d769ec8b3a2cec8a"
+    },
+    {
+      "id": "165j1FzvrAu2AsAGefqTGk5x-JRFyzXak",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\04__kitchen_still.mp4",
+      "bytes": 8111394,
+      "sha256": "507d72fa48763e55db7475259b43496bcc84ebe87d6a516ec0e93add7a0cb3e1"
+    },
+    {
+      "id": "1Brpo6UOCbWN-JyHfiEVvnYKG00ZBrws3",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\04__outside_talking_still_laughing.mp4",
+      "bytes": 6423825,
+      "sha256": "ff4f210fb5cd04cc2faacec73dd0c9745c8c7585524bce72392908c3205851cb"
+    },
+    {
+      "id": "1tfy8rsN-hGnt81E9Vm37IvCdR0x9g1_k",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\04__podium_speech_happy.mp4",
+      "bytes": 6971636,
+      "sha256": "8583e3d412368802be84af02d5b4649f0e32a1060a3c87f9db17e97fa7af116c"
+    },
+    {
+      "id": "1bxUcklldWvcJBW7jz20I_q0d18A3wito",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\04__secret_conversation.mp4",
+      "bytes": 6663757,
+      "sha256": "6c5668026af03f2aaff4d384827c1ab76702b9a2fb029c3975847907dfb83ac3"
+    },
+    {
+      "id": "1wT3IOgsXZoJ4OZnYHnKIU86Gh1fchZIN",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\05__kitchen_still.mp4",
+      "bytes": 6053223,
+      "sha256": "d996a47acaead8e8cd821ee9d79bce7bad6e46c51d95284674c1ea7a86757b9a"
+    },
+    {
+      "id": "17dKG1JJZbP_oTM6yusZd4jaQw9pGBoO-",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\05__podium_speech_happy.mp4",
+      "bytes": 8147085,
+      "sha256": "34cdd837fb1e4eae5e148b2e87724c06e3eced27c414ee520dfa8a38ec2bd186"
+    },
+    {
+      "id": "1CiAANQVRPqsonl2FD4RBz8U3BiAPwkOB",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\05__talking_against_wall.mp4",
+      "bytes": 4784624,
+      "sha256": "384b94e351956e1b66bee0b57a47edbf5b414140f36a0795ca5a030d57499fca"
+    },
+    {
+      "id": "1dAcce-48-ZQt51Bb_u-It5VUZwp6PTSW",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\06__hugging_happy.mp4",
+      "bytes": 10900985,
+      "sha256": "95d274720bebb506c8b8629e411b7b1f8c479178782600458dd32f1d82b0bf0f"
+    },
+    {
+      "id": "18DzHl2zIn4GVQzZYM0PAgncoSbbZDmzS",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\06__kitchen_still.mp4",
+      "bytes": 7108028,
+      "sha256": "5f080bb2d1417edc65c96f898dbaefc88b9ed7f1e392d2f32dc4f60d4e9f6678"
+    },
+    {
+      "id": "1esOtEMxDWDQESv8PGxH3jZnAqC8wzmgw",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\06__outside_talking_still_laughing.mp4",
+      "bytes": 5478344,
+      "sha256": "bbe8d4ac5cebf957081e9eeaeff0bb4b61f7ff803daa4410f51d6ac59908aadf"
+    },
+    {
+      "id": "1YpHXLBusaCyjW57iJcVkZIG1MD8yX_C3",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\06__talking_angry_couch.mp4",
+      "bytes": 14026389,
+      "sha256": "f2539a9031e9da51801040fba19fde4a6629051e15e53d49d0e242b2f212b8a0"
+    },
+    {
+      "id": "1baRFzZDecRYk8El_S4iV3HVYBCV5s-F8",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\07__kitchen_still.mp4",
+      "bytes": 6204241,
+      "sha256": "320b197bd23358972abc1e9a8fb83d31156d084d74b995231a782fdddfe832eb"
+    },
+    {
+      "id": "1bm9-l6TrJt2YCPiudQvNO3ULRa8bSvMH",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\07__podium_speech_happy.mp4",
+      "bytes": 7931476,
+      "sha256": "871e2d0f17432570327e17fbb29042e0960078c7bf8e1ff92e9065a8248765b0"
+    },
+    {
+      "id": "1d2e_7mb1fh5qOUsrTC_APche5QFRSuvZ",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\07__secret_conversation.mp4",
+      "bytes": 6333925,
+      "sha256": "d83f6795c987b1b60a0cd5d5e19fdbfc7c389bd27d01235ab57b2b256d5fde95"
+    },
+    {
+      "id": "1WGn5CgReXzIXX8YCVv4UyoUmD6TQk_LJ",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\07__talking_angry_couch.mp4",
+      "bytes": 14522798,
+      "sha256": "61925b23b5ddee74b6e7a4e31d2dc1b2bbc84eff37308acd2727a54d018e4d88"
+    },
+    {
+      "id": "1I590s-Teth7edR5UWO6x4Nc-2Q-k-DqY",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\08__kitchen_still.mp4",
+      "bytes": 7049011,
+      "sha256": "539af18d45a3479fba9196d275f162c53ce812055424a67d91be52921dccfc41"
+    },
+    {
+      "id": "1LnG2uj-hWLbHbcSIM696G8IyuqtuCWyY",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\08__outside_talking_still_laughing.mp4",
+      "bytes": 8267112,
+      "sha256": "eccb376aea007489b589c4f8aa9aa5375080a64a562056b39df370dfb10637ef"
+    },
+    {
+      "id": "1m9bxPsACZ1hcYEVyw5WPq8pG0mpxinlS",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\08__podium_speech_happy.mp4",
+      "bytes": 9585474,
+      "sha256": "5c3f0f409c42f3b5c38268e061e2dfbc0b1b482a6d9388a1f5606fee9490ddbd"
+    },
+    {
+      "id": "1-AeAKP37BiCJewv2Z_CMYbCskQzgVRxn",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\08__talking_against_wall.mp4",
+      "bytes": 6110418,
+      "sha256": "25626daab57caf7ac11aa820dca846713f3d70f635cd3141f90ba3578188c652"
+    },
+    {
+      "id": "1NwsbitBeAsbaC1LERjrx3KfCfN1XY-6V",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\09__outside_talking_still_laughing.mp4",
+      "bytes": 7141960,
+      "sha256": "30bc6412bfa6d6c02cab413cfac531f5e478c564c2e901e064079f388240eeb0"
+    },
+    {
+      "id": "1dyr2GosnxdRlZNPUZLdjVgYCNf0iaZS9",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\09__talking_against_wall.mp4",
+      "bytes": 4077346,
+      "sha256": "cb3e0db6c169e1eaaee4ffb9dc69c4713e2d478af8bf0870fd8ae2964b1c6250"
+    },
+    {
+      "id": "1nyDOIVXhjQXjg37Jm9He2us7cNxn6fh2",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\09__talking_angry_couch.mp4",
+      "bytes": 11716917,
+      "sha256": "0cc61d741828cf578a8294a66fbec4485576c3c259a8914acfdd087abd0eb4fe"
+    },
+    {
+      "id": "1Cqc5MsyLZZwdSsephMZN4wEBTTW3ekzV",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\10__kitchen_still.mp4",
+      "bytes": 6035615,
+      "sha256": "61268206001a20a8b5ffad82db49a716cd5898599d71441111d77e4fcd715886"
+    },
+    {
+      "id": "1IgOXzMMRrbBow2jweYBcgQzvnFz1hTkd",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\10__podium_speech_happy.mp4",
+      "bytes": 6892089,
+      "sha256": "b5cd5701a0a7885fff532657eeb976c45bfeabe00bc0470e4db9196ea564da0d"
+    },
+    {
+      "id": "1ylh8fsPHmFT5XMJ2qGqoSk7mXNBKSpLC",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\10__talking_against_wall.mp4",
+      "bytes": 5188235,
+      "sha256": "05a98b80ec25c6954a43616e4ee82c64cf4bd845e5a89219830ad5d9dd4b232d"
+    },
+    {
+      "id": "12CSsTP7mxEJnWXcb0C955TaaFW7FXRme",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\11__podium_speech_happy.mp4",
+      "bytes": 8904325,
+      "sha256": "8fcf99bde6835788ac38892514a29903a14c4517296abd8df10b9c65b6975137"
+    },
+    {
+      "id": "1_jyRtPpeDEvnVDGfEj5xAopjGk5YyDwu",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\12__hugging_happy.mp4",
+      "bytes": 14472009,
+      "sha256": "aa25b234405771fc469024c1ee2aa1e5033cff29154334841db9a9074328253c"
+    },
+    {
+      "id": "19oHMf6mvXH21GpHcJaqOcqlvb5nAuNda",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\12__kitchen_still.mp4",
+      "bytes": 6702892,
+      "sha256": "a974d381069b6e99a9a312eda850ac4e9f511627ecd22e2f4f326a3056402c3d"
+    },
+    {
+      "id": "1EZrKOr6128HeZe5mhFRekuwHPril2X2q",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\12__talking_against_wall.mp4",
+      "bytes": 5006804,
+      "sha256": "239562ff3aaee4da99b5afacaa4749ec97787ee2d955dec44c07c91c8e61752f"
+    },
+    {
+      "id": "13Hi5iBSHz72FPrhNd1dv36o15_vlUf5H",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\12__talking_angry_couch.mp4",
+      "bytes": 16714286,
+      "sha256": "1a31a41314b612cadcbf8fca9903d00e13c9627f3f6b0a634be3cd7a73a3b194"
+    },
+    {
+      "id": "1xRT636dykzMHWj6cCJjnT5QRCcrpb0CJ",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\13__hugging_happy.mp4",
+      "bytes": 20077873,
+      "sha256": "a51f239d6ce390eb65e5280bd82998a47e598af4c8ccc8acab8f72d50a16105c"
+    },
+    {
+      "id": "15MnksO-7FIEh3sgdYfZ_ns-91_81jexI",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\14__outside_talking_still_laughing.mp4",
+      "bytes": 9270633,
+      "sha256": "c42544ab252c928b70225133b06843519c57953c3fedcdb4b2b924b8c8dfb68e"
+    },
+    {
+      "id": "1agU-ctLAkUGMoSwCYmRPdf0LG9w6xMTg",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\15__outside_talking_still_laughing.mp4",
+      "bytes": 6995123,
+      "sha256": "ba6b401add29a29a1045f8c258e3ae2c662474c410da83c2ad136fef3c825128"
+    },
+    {
+      "id": "1IRje0Juws5SsY5-tVPFYe3LK-QJGVr9C",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\15__podium_speech_happy.mp4",
+      "bytes": 9332723,
+      "sha256": "43ad74e5d1fa6fd5c17eeb45d2370d1d608696e35197d7b553eda0c5b67c6da7"
+    },
+    {
+      "id": "1PkH2WtwlPnmbt30C8EtlfLs4ojEbWH58",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\15__talking_angry_couch.mp4",
+      "bytes": 14618957,
+      "sha256": "8a82f4b8146b1b305a28e355888abb1b05031b5049505a48f64bfe0c5abfc716"
+    },
+    {
+      "id": "1INJi5qVwkWA-V0eAUC69G3NuICUwexez",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\16__hugging_happy.mp4",
+      "bytes": 10062706,
+      "sha256": "c5f7e7c74f190128f7fa96d8940da7e48850bc65c9b53dd025ece3cd0f8fcede"
+    },
+    {
+      "id": "1U7V7knhZPMZ7kwggB3gxP8VYaZfkdZkb",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\16__kitchen_still.mp4",
+      "bytes": 5428623,
+      "sha256": "07c5c2ddb9d99fc9068f1c6b36c7802ed7ab506d53f54cd3b742ea119942dff5"
+    },
+    {
+      "id": "1Oh2_DzH4gX4ePngBwocuDRVXiDyfdoqR",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\16__podium_speech_happy.mp4",
+      "bytes": 10567188,
+      "sha256": "dc595bab59bc15437b9de969dff0233a24827c9bb83a802f3c02715bdbc9eb99"
+    },
+    {
+      "id": "1Zfx7UXbdb1jyE0ruj3TlmE61b50CbtWd",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\16__talking_against_wall.mp4",
+      "bytes": 7878786,
+      "sha256": "15a6e6c25f9db0a790a97f9d5a2c1c0ae45ebfd772bac96bd50f70237dde4acc"
+    },
+    {
+      "id": "1X5p_7aJiIeO1mMkrw8401iEdfle45hkM",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\18__outside_talking_still_laughing.mp4",
+      "bytes": 10053750,
+      "sha256": "4299ea50522f61187dca78e7630421b5443c568ae71348bef5ea9473ee31a6b8"
+    },
+    {
+      "id": "1FUdl5Q2085ZFI7fghPjjrcw-7v2eHZOZ",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\18__secret_conversation.mp4",
+      "bytes": 10440513,
+      "sha256": "bd12cf251f964c3aae6a98621bc71b199cf59ebd6f0a27160f36bacffae1c790"
+    },
+    {
+      "id": "1o7-sos91LttnMCnJzkRzTla1SHZ47b4J",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\18__talking_against_wall.mp4",
+      "bytes": 8055803,
+      "sha256": "b83cf2a0a17da19f4c883800f6e62048a431172f0b15a4fb8008c78fdf4c0b3f"
+    },
+    {
+      "id": "16j3cAeFo013qbJneeVFik-xtktlXHzUh",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\19__podium_speech_happy.mp4",
+      "bytes": 7522552,
+      "sha256": "7494f61367ef1415c19ef91c78fc157af9d7bb4d996d41808f708bbc868bfeb5"
+    },
+    {
+      "id": "15vimRBH312geeeEwBKFt7r1XiwIajHSM",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\19__secret_conversation.mp4",
+      "bytes": 6963365,
+      "sha256": "0b9a0c0901357a7d67dce2ed4fbd6fa4913ecca77009267e0545087a5f57ba3a"
+    },
+    {
+      "id": "1sqIWgxCT1JWpmbSxV7nJcdsl65lBiv-C",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\19__talking_angry_couch.mp4",
+      "bytes": 17603373,
+      "sha256": "2dc73e21eaed5c11f5081731929f29018894cacdb0a1e2a67cf56526c67ebb6f"
+    },
+    {
+      "id": "1K6IYJDq8ROGs8e_NiMVqVv8YpF3fd_NO",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\20__kitchen_still.mp4",
+      "bytes": 5579442,
+      "sha256": "149f059637471fefa6641e2f2f4498812bdb7e36d31baa833dd2961918bb101a"
+    },
+    {
+      "id": "1U6u5bgxrd8TYYffORARofcAuUfUa7sb-",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\22__kitchen_still.mp4",
+      "bytes": 5267353,
+      "sha256": "27bebcdeaa00435ab38975bc7a67c0dcc9fbc667b179bf5586edb4ee99d40a20"
+    },
+    {
+      "id": "1waGGarDJ3GYaqeFBAEWXCR0DOc_6rnFj",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\22__outside_talking_still_laughing.mp4",
+      "bytes": 4176306,
+      "sha256": "37cf1e7ebcbc666bd69e78bdfe25b5de6d555b85f288eeb456261217fbb513f1"
+    },
+    {
+      "id": "1TSeZShqDd1LMfxtJ0DLuSD_Tt0T77uee",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\23__kitchen_still.mp4",
+      "bytes": 7734433,
+      "sha256": "317173535caf1f82a66f9a0df9a33541a2e4a326a4d75b83ee786463a22d1857"
+    },
+    {
+      "id": "1x5F2tjKMkv6V5T-GHGAWHbYr6t0JIB0C",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\23__podium_speech_happy.mp4",
+      "bytes": 6953286,
+      "sha256": "bd4623b0042104f0041d543baa8625d69551f2d65dd7b085674ff69c8438fd78"
+    },
+    {
+      "id": "13zSDjgkCrDhcGUjdoV4UBDDh_4SpkzPD",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\23__talking_angry_couch.mp4",
+      "bytes": 11290097,
+      "sha256": "7ca5f0f0b2ff580be178af304fe04318fbbebb775460620cf441854fc99d5ac2"
+    },
+    {
+      "id": "1Pxu4sFbp3sHZFh7Ojkyl8z8sRmMP6ZBl",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\24__kitchen_still.mp4",
+      "bytes": 6502335,
+      "sha256": "e59c3da734b9d06ed23838c85bd32da3310f28c41882383228c8c7f52f3fdc7b"
+    },
+    {
+      "id": "1jfgC1Z5OXcbt4D45XWECxqcSXlTBGrDp",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\24__outside_talking_still_laughing.mp4",
+      "bytes": 5525379,
+      "sha256": "b0877f1c6e8c880d1821cee839ebb71d1959d03d19108148666bd9cfb923bf76"
+    },
+    {
+      "id": "1khroCOsb20EN4AAB4vCqp_oCETFfGIsG",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\24__podium_speech_happy.mp4",
+      "bytes": 8996717,
+      "sha256": "9a44f3f232851c48b1f657f7bc042f58b249d6bbc20bba4e121a98e3d36ddbf2"
+    },
+    {
+      "id": "1nTJ3qGLzgOWxP9_Ur3EKVj3F9qUTK229",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\24__secret_conversation.mp4",
+      "bytes": 3434427,
+      "sha256": "9cb82416b9d17f7e0176ffaeac96dee4199fa98cccdba8526221093fb4d5d3c3"
+    },
+    {
+      "id": "14YvxPZZ0h7siEQQQswDrQTkyzAZNJMxJ",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\24__talking_angry_couch.mp4",
+      "bytes": 13368034,
+      "sha256": "f17503dd0f5329048259998939025571cc9bb8cd5c8647828ecca4ea4e1bd92e"
+    },
+    {
+      "id": "1DPCQFB81IUHO-YicNL_IuJpUSd2RiezW",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\26__outside_talking_still_laughing.mp4",
+      "bytes": 8768513,
+      "sha256": "6c62d6582b367eddb78d66340f62cd97fdbb7e517c63ae676a2e033f238bad51"
+    },
+    {
+      "id": "1IIZEGcP7BGaCM1KRMNOIMngYj2SWSiWb",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\26__secret_conversation.mp4",
+      "bytes": 8949458,
+      "sha256": "745d1bafb700d8a787921ce5955559a8bfbb7ced94d600f0a7d384594b3968b8"
+    },
+    {
+      "id": "1jbqUlza7H_FP_ovty7i3UbqHqjksm_pR",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\26__talking_against_wall.mp4",
+      "bytes": 9543804,
+      "sha256": "48f77d7ef419977a264f24605175413d1f216f7cd90a9470bd730a7dbce580c6"
+    },
+    {
+      "id": "1rZubAoGXVGu8Efs85tmc03rYCPnCc5Wr",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\27__hugging_happy.mp4",
+      "bytes": 16467362,
+      "sha256": "c665d2f2c62407a53007b74a0b6b16f101ac63c2d0b39d18fb3260a1d6cd9590"
+    },
+    {
+      "id": "1kVX3pP1BVKYAqNWGpRKBRGYVPtXZIXs_",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\27__meeting_serious.mp4",
+      "bytes": 6363746,
+      "sha256": "22bc2588ceade75b18e9f2683ee51d67594502df866c8fb21a355724e1626792"
+    },
+    {
+      "id": "1xVdZXB1fLhjYWt_vR6eopCenrdkUJ3WY",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\27__podium_speech_happy.mp4",
+      "bytes": 6450383,
+      "sha256": "bafdae2b4598c49ff2a03633e5074a5916f68741d1bd6cd9c9b9c098af1eba1d"
+    },
+    {
+      "id": "1kGMNqzcf_3UxF3H0jwqGt8HySt9zPJKX",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\28__kitchen_still.mp4",
+      "bytes": 8103905,
+      "sha256": "8921135858ef1f37b5ae8563b9a285a98e047f84c5d4a6c975083f2299ea2619"
+    },
+    {
+      "id": "1iZ_xIojftTUNS5YKFszQw9Te8nexlY8j",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\28__outside_talking_still_laughing.mp4",
+      "bytes": 6032043,
+      "sha256": "200c66c21ca0f6dd225915962d32cba0f288081ab625e7c369e8cb35b8908408"
+    },
+    {
+      "id": "1TaEgeP3n8e4IbpLEJzkwszpSEG-w4Goe",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\28__podium_speech_happy.mp4",
+      "bytes": 7731216,
+      "sha256": "3f5e853cedeb8aabe2ad7bac7c9e6764ce7e1aad62a73f47de526a30d0d56555"
+    },
+    {
+      "id": "1XXDR86Fsv_LSyptpeIJetDOcQdf2o-zm",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\28__secret_conversation.mp4",
+      "bytes": 7274489,
+      "sha256": "3e64d937660ca47f36f84e6b92bd49774b0e2bb83bc317730abf955b028c826a"
+    },
+    {
+      "id": "17_zevZlwcL1afwrS_hJGQ0XD-ejm7efl",
+      "path": "data\\step42\\dfd_dataset\\DFD_original sequences\\28__talking_angry_couch.mp4",
+      "bytes": 17143744,
+      "sha256": "c70cb9b244a1de8afcb0508223d7b8181eb85d4f807b645689f0f76c8caf55f5"
+    }
+  ],
+  "attack_artifacts": {
+    "variant_a": [
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/01_04__hugging_happy__GBC7ZGDP.mp4",
+        "bpm": 62.0,
+        "mean_psnr_db": 54.13359862137861,
+        "feature_archive_sha256": "fa7ad5212d49babbdc3a6ed5f5e5f80c711f5ddcc44bd560d43aef61f58dd084"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/01_04__talking_angry_couch__0XUW13RW.mp4",
+        "bpm": 80.0,
+        "mean_psnr_db": 54.16896415374581,
+        "feature_archive_sha256": "14e2847c9903d2f2cb981fa91e701a7f13a854079348baba4c98ec9d81d2cc41"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/01_27__talking_against_wall__ZYCZ30C0.mp4",
+        "bpm": 67.0,
+        "mean_psnr_db": 54.213919647566755,
+        "feature_archive_sha256": "468a6f8ba6168b304a9216383143a631effd76ea5d6dd060df3efcf6143ff7dd"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/02_13__outside_talking_still_laughing__2YSYT2N3.mp4",
+        "bpm": 63.0,
+        "mean_psnr_db": 54.81773740925205,
+        "feature_archive_sha256": "fe7be75e679b085071b08bb099d7d70c44d34dd7ebece49c8106b683f2d72913"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/03_13__hugging_happy__GBYWJW06.mp4",
+        "bpm": 69.0,
+        "mean_psnr_db": 54.13023728700054,
+        "feature_archive_sha256": "2e7b61a2fd6425f38f346502568fb795eb6610d112e8d65f54b2ae9bce1ea213"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/03_20__talking_against_wall__9NFWR304.mp4",
+        "bpm": 66.0,
+        "mean_psnr_db": 54.1130246942565,
+        "feature_archive_sha256": "8b5f1dfb544c7322c5d2798d7b9b7017972445044cd67aa12933c3d8750cc654"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/03_20__talking_angry_couch__61SVZ2J7.mp4",
+        "bpm": 78.0,
+        "mean_psnr_db": 54.23725153962462,
+        "feature_archive_sha256": "870514c26d1d56163d89624fada22c976d8d2bae050f3f8a6ce74e31e05be4ad"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/05_08__kitchen_still__LVIZ2X8P.mp4",
+        "bpm": 71.0,
+        "mean_psnr_db": 54.188333297359996,
+        "feature_archive_sha256": "49081bb1e99b89708f3ba29b0f650883239a1b6f6b43c1091d13ed707414f76b"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/05_08__talking_against_wall__PRBCE28Z.mp4",
+        "bpm": 65.0,
+        "mean_psnr_db": 54.11907811984106,
+        "feature_archive_sha256": "23b239888ef8011e30820b50d8b8c16c28d654f48b6401fcd60f1f55f1d29656"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/06_25__talking_angry_couch__MI9BDQ7M.mp4",
+        "bpm": 70.0,
+        "mean_psnr_db": 54.19410690753718,
+        "feature_archive_sha256": "acd8afb59ebb61c92e971776719520032ea550755950e69598b76283643bcc68"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/07_15__kitchen_still__9Z2MLKVX.mp4",
+        "bpm": 77.0,
+        "mean_psnr_db": 54.14624356448613,
+        "feature_archive_sha256": "dc825388cdf56c9b4efacf5191c1fe3518aa8027565432ca59cdac24e369db8d"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/08_05__kitchen_still__UNN7ZGKO.mp4",
+        "bpm": 71.0,
+        "mean_psnr_db": 54.209808367503115,
+        "feature_archive_sha256": "c9b7d11db486c6775f0ff2e7b82c781a84eed7020e7f7d83bb3b853c6edf29e3"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/09_01__talking_angry_couch__P70H1JB0.mp4",
+        "bpm": 73.0,
+        "mean_psnr_db": 54.16445178128963,
+        "feature_archive_sha256": "c2ab63022f4d2fa8bab462f29183218bd1bc78a4965f4a681853457dc1ba85a8"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/09_18__outside_talking_still_laughing__3VP8836C.mp4",
+        "bpm": 65.0,
+        "mean_psnr_db": 54.56262420847392,
+        "feature_archive_sha256": "7043f4c2499f185cfff003ce2565e70f7e3c5b47c4c2f24b0e94d203bbf17315"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/10_22__podium_speech_happy__EHARPYBT.mp4",
+        "bpm": 82.0,
+        "mean_psnr_db": 54.136040632366075,
+        "feature_archive_sha256": "1169ed45436d2974d360b74b257abd670bcc74412cacd851d456d97aeb125888"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/11_25__podium_speech_happy__JX0SAMTC.mp4",
+        "bpm": 76.0,
+        "mean_psnr_db": 54.339301799468835,
+        "feature_archive_sha256": "9696a689aefd65ddba8ac7be6f51440e8d4f7b1a8411c118a8245d074cb45a26"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/12_06__talking_against_wall__3K21NFNM.mp4",
+        "bpm": 68.0,
+        "mean_psnr_db": 54.117025654068954,
+        "feature_archive_sha256": "c5ffc9785047f3c78570962bdfa10163a936fd8272d2e3e67a7f849d14827c5a"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/12_15__kitchen_still__RK17XFJ9.mp4",
+        "bpm": 81.0,
+        "mean_psnr_db": 54.22628914353357,
+        "feature_archive_sha256": "6ec3a3fad29e92865cc8a842622f3fd287eae44ac6004e14890eb5fb9bb7e1e0"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/15_06__podium_speech_happy__QRCD27P8.mp4",
+        "bpm": 79.0,
+        "mean_psnr_db": 55.5982011500332,
+        "feature_archive_sha256": "1de71a4f32eb69c29216b7f37b3c2ebd7afb90d3ec1aa662c0558b24776581df"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/16_05__hugging_happy__053HPS1G.mp4",
+        "bpm": 72.0,
+        "mean_psnr_db": 54.11992703900851,
+        "feature_archive_sha256": "fda4716c7695dbd5b90cf3f905c276ec4b9e53fcb4b656d9a35ebaef32b56bee"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/16_05__podium_speech_happy__053HPS1G.mp4",
+        "bpm": 77.0,
+        "mean_psnr_db": 54.57769690401186,
+        "feature_archive_sha256": "bd6a8a56fe00446511fa5c07af927d8a83f5daaf13f9ef6812176655351e0abc"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/16_08__talking_against_wall__8Q7JCS95.mp4",
+        "bpm": 64.0,
+        "mean_psnr_db": 54.10803972272363,
+        "feature_archive_sha256": "272d1547fea27d9ea39b436b3c032e8ab8ef68603c0abf9fb23378fa4c48e2d4"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/16_28__kitchen_still__U757192N.mp4",
+        "bpm": 67.0,
+        "mean_psnr_db": 54.11997425610746,
+        "feature_archive_sha256": "aa05134d264f7baa1069ea6c006713cf249944f15c5e6761f731f62dc0a6601d"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/18_27__talking_against_wall__NYHE8D0J.mp4",
+        "bpm": 70.0,
+        "mean_psnr_db": 54.11686714895559,
+        "feature_archive_sha256": "bc2c15e2711cc6d7db3d50832f18394eccc41e9e4f1f30fe9a49048924df6ce5"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/19_24__talking_angry_couch__W1DEM0XM.mp4",
+        "bpm": 74.0,
+        "mean_psnr_db": 54.16040068466512,
+        "feature_archive_sha256": "e7da7f730a095d40202cb2b78276708e572d3176c1e4892b6f2abe798d87b572"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/20_26__kitchen_still__34DJQS3E.mp4",
+        "bpm": 76.0,
+        "mean_psnr_db": 54.12139586111421,
+        "feature_archive_sha256": "31e44c8723f3f37d6716c3dce8ef6048480de5376b118ae000021b0ed8104139"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/22_10__kitchen_still__J2HR5HKH.mp4",
+        "bpm": 81.0,
+        "mean_psnr_db": 54.19935563437982,
+        "feature_archive_sha256": "e5dea61788ff9eed848c05b1ee73caafcf0c13bac0b563b20a9d838c9c25a166"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/22_10__outside_talking_still_laughing__J2HR5HKH.mp4",
+        "bpm": 64.0,
+        "mean_psnr_db": 55.244682331651795,
+        "feature_archive_sha256": "920072ca8099ec4a7539c52421cd8506ff24e24938602b4710e2796ebcff8e34"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/23_24__talking_angry_couch__MDSDXSNU.mp4",
+        "bpm": 74.0,
+        "mean_psnr_db": 54.13443786649546,
+        "feature_archive_sha256": "5fc6275be498d3b1d67ce68dc42bd55f44894af27a4fe73b8323c260c5ea7c2e"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/24_19__podium_speech_happy__QD5K7BP2.mp4",
+        "bpm": 75.0,
+        "mean_psnr_db": 54.941559817509365,
+        "feature_archive_sha256": "15b28ba8332fe28f54cabb7b65bbe3c8aebe894ab9ad288f2000a2f251628357"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/24_23__talking_angry_couch__MDSDXSNU.mp4",
+        "bpm": 72.0,
+        "mean_psnr_db": 54.20143891503717,
+        "feature_archive_sha256": "dfbe2fbebc4e587a01940a422d537d4043e309f58e588d01ae6c76576717833e"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/26_13__talking_against_wall__DZP10XW4.mp4",
+        "bpm": 69.0,
+        "mean_psnr_db": 54.12032338400487,
+        "feature_archive_sha256": "c901dfcfbecd28724b5871f69622026e0e757fd958b1bc9b100ab009e4ae8b03"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/27_01__podium_speech_happy__S2YCUY48.mp4",
+        "bpm": 82.0,
+        "mean_psnr_db": 55.83461164241328,
+        "feature_archive_sha256": "20e63e0dfcfb29cece63e98895a0e1b25a7c4be338e00119816fc6caee70346e"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/27_18__hugging_happy__NYHE8D0J.mp4",
+        "bpm": 75.0,
+        "mean_psnr_db": 54.127312953188095,
+        "feature_archive_sha256": "d4622a4db8578907d1434e1abc6d8965b1e1347ebab6a432f6f25e9fadafeddb"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/28_05__talking_angry_couch__V20UNLJ5.mp4",
+        "bpm": 66.0,
+        "mean_psnr_db": 54.20016717669702,
+        "feature_archive_sha256": "9736cb3ed44ee1446639c15abf4c36da9d7e20463e18f30e7fa47377a0ed006a"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/28_08__kitchen_still__HIOU8Z8I.mp4",
+        "bpm": 80.0,
+        "mean_psnr_db": 54.43418010076903,
+        "feature_archive_sha256": "a746b8dd48d3d4590a285fdbc50d3f9b9f7867b873b526af7840d05c05719405"
+      }
+    ],
+    "variant_b": [
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/01_04__hugging_happy__GBC7ZGDP.mp4",
+        "bpm": 62.0,
+        "mean_psnr_db": 54.13372724944531,
+        "feature_archive_sha256": "9f4f1ad1492d55ca9728f5294fa4fafcd4a9a86007f5cd4d530d2774b7c394ad"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/01_04__talking_angry_couch__0XUW13RW.mp4",
+        "bpm": 80.0,
+        "mean_psnr_db": 54.16867722465397,
+        "feature_archive_sha256": "ae0a40b6879a99b1ba1ef3def81b1e6372c5b261d263bd498afc03f17862cdb2"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/01_27__talking_against_wall__ZYCZ30C0.mp4",
+        "bpm": 67.0,
+        "mean_psnr_db": 54.213876621285095,
+        "feature_archive_sha256": "f740af976dbcad17bf614650797da6f44e814c7ece86af54ea936b1784bf7c26"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/02_13__outside_talking_still_laughing__2YSYT2N3.mp4",
+        "bpm": 63.0,
+        "mean_psnr_db": 54.81721084737459,
+        "feature_archive_sha256": "700e9cbbbafea909334304a8b56dcde00f7adc3553a9b9f577ddc86b0c5e915c"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/03_13__hugging_happy__GBYWJW06.mp4",
+        "bpm": 69.0,
+        "mean_psnr_db": 54.129519299241,
+        "feature_archive_sha256": "b0b961c07fefae80cd1be06516d39c657f11e95d43e58de14deb308e53dfea28"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/03_20__talking_against_wall__9NFWR304.mp4",
+        "bpm": 66.0,
+        "mean_psnr_db": 54.113357139260316,
+        "feature_archive_sha256": "41121eda322aff4feb818d8cd6acecb73a8b04206daf6f5672f8f7f4910dc960"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/03_20__talking_angry_couch__61SVZ2J7.mp4",
+        "bpm": 78.0,
+        "mean_psnr_db": 54.236813496065885,
+        "feature_archive_sha256": "323dbc0310bd47b355b09d8631d1765febaf4412bf8523d2f167795bed7cf471"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/05_08__kitchen_still__LVIZ2X8P.mp4",
+        "bpm": 71.0,
+        "mean_psnr_db": 54.188181321187,
+        "feature_archive_sha256": "c41a1863f952aa46422c0d61dbaedd2f7b6624ba0c0b5c1803c0c49966eca672"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/05_08__talking_against_wall__PRBCE28Z.mp4",
+        "bpm": 65.0,
+        "mean_psnr_db": 54.11876157184568,
+        "feature_archive_sha256": "77a8afd550a563feca419b74778fa97a2d3d3a84ee80c437b24848c3ed6ea37a"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/06_25__talking_angry_couch__MI9BDQ7M.mp4",
+        "bpm": 70.0,
+        "mean_psnr_db": 54.19434796443569,
+        "feature_archive_sha256": "565ed4a2889387b7d6971ee2452f4a693e1055fa1eecd691b50612fedc1498c4"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/07_15__kitchen_still__9Z2MLKVX.mp4",
+        "bpm": 77.0,
+        "mean_psnr_db": 54.1461885649915,
+        "feature_archive_sha256": "a148bbf983cef4bdefc09f803e758790cf8a71e32d8d71cb382e816d1c3a2890"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/08_05__kitchen_still__UNN7ZGKO.mp4",
+        "bpm": 71.0,
+        "mean_psnr_db": 54.20951225331728,
+        "feature_archive_sha256": "24ce042c152936c4d9d4a3c433ae835c6884a3b0fa32a6a3f3e821bd757e2101"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/09_01__talking_angry_couch__P70H1JB0.mp4",
+        "bpm": 73.0,
+        "mean_psnr_db": 54.1644480350419,
+        "feature_archive_sha256": "66cd66544848b3fa67f63025cdfce4d579ebfffdd81126a2dedd56f81354b7f8"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/09_18__outside_talking_still_laughing__3VP8836C.mp4",
+        "bpm": 65.0,
+        "mean_psnr_db": 54.56209831384613,
+        "feature_archive_sha256": "5cb7bf828d080bff0916927aec8290dbf9d9668cdb27bc31e518a5a52e7114d2"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/10_22__podium_speech_happy__EHARPYBT.mp4",
+        "bpm": 82.0,
+        "mean_psnr_db": 54.13633842309601,
+        "feature_archive_sha256": "d298d763fede09da12993519b8437b5d7795620dcb5ac1e158f274ac226a467d"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/11_25__podium_speech_happy__JX0SAMTC.mp4",
+        "bpm": 76.0,
+        "mean_psnr_db": 54.339133440038054,
+        "feature_archive_sha256": "25bf5c03d117728f25edd062c606519a38cbf2f3ac0bdd261bd0d3c2c12e24b4"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/12_06__talking_against_wall__3K21NFNM.mp4",
+        "bpm": 68.0,
+        "mean_psnr_db": 54.117804619173945,
+        "feature_archive_sha256": "a2270b81e6fd9ab5368ea07c7b3fd2dd5367d43e055f9964ed9901e20ec0b2cf"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/12_15__kitchen_still__RK17XFJ9.mp4",
+        "bpm": 81.0,
+        "mean_psnr_db": 54.226423813794334,
+        "feature_archive_sha256": "71a713af726e7a9e5766e3039554db147f8644c25a4529aa945dd27252f43270"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/15_06__podium_speech_happy__QRCD27P8.mp4",
+        "bpm": 79.0,
+        "mean_psnr_db": 55.59769243936181,
+        "feature_archive_sha256": "decee07255e0c79703fd891b608b3e628aeb4b587ecc288be981706a80d12ea8"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/16_05__hugging_happy__053HPS1G.mp4",
+        "bpm": 72.0,
+        "mean_psnr_db": 54.12002376097127,
+        "feature_archive_sha256": "186fa47f6a55990ea9924822174af16e8a5b4dc571e17c2f9878931dacc82b84"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/16_05__podium_speech_happy__053HPS1G.mp4",
+        "bpm": 77.0,
+        "mean_psnr_db": 54.577370936940554,
+        "feature_archive_sha256": "e3668819b99de706bb26fc93a16ceab587bdc39cef8da36e28dc9cd24c967feb"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/16_08__talking_against_wall__8Q7JCS95.mp4",
+        "bpm": 64.0,
+        "mean_psnr_db": 54.10877096677232,
+        "feature_archive_sha256": "233d24379edac2d1588edd495b525a15d344ea9c6dd8418eec3efeca2db5ae6b"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/16_28__kitchen_still__U757192N.mp4",
+        "bpm": 67.0,
+        "mean_psnr_db": 54.11927114696787,
+        "feature_archive_sha256": "b987b411d9dd548ecd51f250afd0e4bd0705f5233f48e9043fc21abdddb3581e"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/18_27__talking_against_wall__NYHE8D0J.mp4",
+        "bpm": 70.0,
+        "mean_psnr_db": 54.11672502912357,
+        "feature_archive_sha256": "816767fe90b3de1071f663d42c34a290036d9e1e80a5abaab4222099e93462a7"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/19_24__talking_angry_couch__W1DEM0XM.mp4",
+        "bpm": 74.0,
+        "mean_psnr_db": 54.160330744652796,
+        "feature_archive_sha256": "de38dca0f2eee30743e5dfe31e7cf036533a8a4bf9e6f0de19d036347e0dd09e"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/20_26__kitchen_still__34DJQS3E.mp4",
+        "bpm": 76.0,
+        "mean_psnr_db": 54.121342943351635,
+        "feature_archive_sha256": "8bc18fd1bcdb1de180cc006872001235e21ceaff8630035845e74a3ac684ea0f"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/22_10__kitchen_still__J2HR5HKH.mp4",
+        "bpm": 81.0,
+        "mean_psnr_db": 54.19874064127349,
+        "feature_archive_sha256": "3be018e89476c5f0a4cb09170f123edb020d97cf8065c88e3a2b2125185967ae"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/22_10__outside_talking_still_laughing__J2HR5HKH.mp4",
+        "bpm": 64.0,
+        "mean_psnr_db": 55.24471005682742,
+        "feature_archive_sha256": "b7448a699976e52f345ef45475be29480bc8b5cd8a60988548a464c2ab8b2926"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/23_24__talking_angry_couch__MDSDXSNU.mp4",
+        "bpm": 74.0,
+        "mean_psnr_db": 54.134785220755866,
+        "feature_archive_sha256": "30601d8b7d216290cbc5118d17d0ea246e2af08f33ee51355bc509512af6f53d"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/24_19__podium_speech_happy__QD5K7BP2.mp4",
+        "bpm": 75.0,
+        "mean_psnr_db": 54.94155177809279,
+        "feature_archive_sha256": "2f3f8f177d7e463a323618790aecd0097523047777f666c4dfda8c3d8df417f3"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/24_23__talking_angry_couch__MDSDXSNU.mp4",
+        "bpm": 72.0,
+        "mean_psnr_db": 54.20172409708637,
+        "feature_archive_sha256": "d7ff7a4a7c18ec8ba62f4a36e25612d84040e4a7fbf8e58e9b3c6672197fe257"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/26_13__talking_against_wall__DZP10XW4.mp4",
+        "bpm": 69.0,
+        "mean_psnr_db": 54.11974857167533,
+        "feature_archive_sha256": "35cb38f4a2b7bdec80860931731d3b22ff47f12154c465d62e3885d9dd66979f"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/27_01__podium_speech_happy__S2YCUY48.mp4",
+        "bpm": 82.0,
+        "mean_psnr_db": 55.83488814676704,
+        "feature_archive_sha256": "ca85701c85007483d586449a543ba92ab825f9ba84254c69527fbcd33d13e5c8"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/27_18__hugging_happy__NYHE8D0J.mp4",
+        "bpm": 75.0,
+        "mean_psnr_db": 54.12769145150855,
+        "feature_archive_sha256": "ff6f90b8ff93678e35c9daef9d44e1a80ba45a1593eab4130f57b8d4cd28cde4"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/28_05__talking_angry_couch__V20UNLJ5.mp4",
+        "bpm": 66.0,
+        "mean_psnr_db": 54.19979413395514,
+        "feature_archive_sha256": "30b09e2f25d9a93e27edc00262520a62e11c3f54409935c0e58f1c7d73d445e3"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/28_08__kitchen_still__HIOU8Z8I.mp4",
+        "bpm": 80.0,
+        "mean_psnr_db": 54.43399923102443,
+        "feature_archive_sha256": "bfab3b7d1b283f3cba8c53b57e915dbbd5f7e64c2bc35951b4d56e41f6e9931e"
+      }
+    ],
+    "variant_c": [
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/01_04__hugging_happy__GBC7ZGDP.mp4",
+        "bpm": 62.0,
+        "mean_psnr_db": 54.135919431367896,
+        "feature_archive_sha256": "15da708c37b154ed14e51ddb5be4bba2b7062536a6740fcda1984921f8294a9c"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/01_04__talking_angry_couch__0XUW13RW.mp4",
+        "bpm": 80.0,
+        "mean_psnr_db": 54.17081748816788,
+        "feature_archive_sha256": "ef17c4c69131f7645626c1a6a130fd0e1f8c87064cb06ccac0dbd9bdff36b0fb"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/01_27__talking_against_wall__ZYCZ30C0.mp4",
+        "bpm": 67.0,
+        "mean_psnr_db": 54.21814141169673,
+        "feature_archive_sha256": "c661efb700e4145a6224049b4727513434f0bcb4241b238436beb665d2d3ffe7"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/02_13__outside_talking_still_laughing__2YSYT2N3.mp4",
+        "bpm": 63.0,
+        "mean_psnr_db": 54.81600361769779,
+        "feature_archive_sha256": "f9f50e41b999d8b770ca944ee21eefd9077e4469dd7cabd92793c688f81c108d"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/03_13__hugging_happy__GBYWJW06.mp4",
+        "bpm": 69.0,
+        "mean_psnr_db": 54.129967875715735,
+        "feature_archive_sha256": "71cd5a60adefc63090e09ea23668bdddaa9ed7d83cbddf92dc2a6f921e6f74fc"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/03_20__talking_against_wall__9NFWR304.mp4",
+        "bpm": 66.0,
+        "mean_psnr_db": 54.118923004456065,
+        "feature_archive_sha256": "cb38e9cab5ad381b6c800689d2904f57f58de75b9b1ea5cc3e66bd74442dea3a"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/03_20__talking_angry_couch__61SVZ2J7.mp4",
+        "bpm": 78.0,
+        "mean_psnr_db": 54.23486031829448,
+        "feature_archive_sha256": "737311ba5432d07bae13d1a086092720708c62cd26d9cbdf9e77a3e7d0c497df"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/05_08__kitchen_still__LVIZ2X8P.mp4",
+        "bpm": 71.0,
+        "mean_psnr_db": 54.187775760588686,
+        "feature_archive_sha256": "99ae13b4381b8d57cd66866e7e532b27959cf8165b56cf4342bfbd65f7433a11"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/05_08__talking_against_wall__PRBCE28Z.mp4",
+        "bpm": 65.0,
+        "mean_psnr_db": 54.11909421376926,
+        "feature_archive_sha256": "73ceae77c74ec9055ce63fa6974058d897ed72d9b7fc593f429f1fa89c40b301"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/06_25__talking_angry_couch__MI9BDQ7M.mp4",
+        "bpm": 70.0,
+        "mean_psnr_db": 54.18871394761376,
+        "feature_archive_sha256": "4917e9917c4b3fd052f6ccf600487ab43ea81eaa1c4c549b2a88692101bea17d"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/07_15__kitchen_still__9Z2MLKVX.mp4",
+        "bpm": 77.0,
+        "mean_psnr_db": 54.13833393210153,
+        "feature_archive_sha256": "630d684c90c65cd15a85d46cbcf1686572463edd54bb6db43bdb82322b8126b2"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/08_05__kitchen_still__UNN7ZGKO.mp4",
+        "bpm": 71.0,
+        "mean_psnr_db": 54.21449172514805,
+        "feature_archive_sha256": "829ee88117cdd7678443ba1c6c4dd25251862751351e3251eb1b03b8eef3548f"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/09_01__talking_angry_couch__P70H1JB0.mp4",
+        "bpm": 73.0,
+        "mean_psnr_db": 54.158807017571185,
+        "feature_archive_sha256": "612e55dc29edbeb860f1ea51ff7c94dfd687beb7feb9b9b134035d40dc699180"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/09_18__outside_talking_still_laughing__3VP8836C.mp4",
+        "bpm": 65.0,
+        "mean_psnr_db": 54.56000526627299,
+        "feature_archive_sha256": "624f1a4683687953b1b7353ef66fc8b54c7c64ce53098b63e118d26f46e44ac9"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/10_22__podium_speech_happy__EHARPYBT.mp4",
+        "bpm": 82.0,
+        "mean_psnr_db": 54.133868205846156,
+        "feature_archive_sha256": "89bcd7c43e984bec021437a791e0747ee7a4768a88206d1cc62f474e3f6d8178"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/11_25__podium_speech_happy__JX0SAMTC.mp4",
+        "bpm": 76.0,
+        "mean_psnr_db": 54.336565628736714,
+        "feature_archive_sha256": "d61b486f22ecd55dd828a238d6c4935a2671afbcf3fb4444246b2e488832d291"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/12_06__talking_against_wall__3K21NFNM.mp4",
+        "bpm": 68.0,
+        "mean_psnr_db": 54.11044647995891,
+        "feature_archive_sha256": "862780ae870ce2c78005b0bf3c2ac4b6bb037b556cfcb0c105665f51448811e3"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/12_15__kitchen_still__RK17XFJ9.mp4",
+        "bpm": 81.0,
+        "mean_psnr_db": 54.2292862424336,
+        "feature_archive_sha256": "9a219e6bd9f0c48776d9d6c3c2f955f882ed6ff0ef463af0498ca4a0cab63de1"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/15_06__podium_speech_happy__QRCD27P8.mp4",
+        "bpm": 79.0,
+        "mean_psnr_db": 55.597469516723024,
+        "feature_archive_sha256": "cf93fc1de1079324b98d665861a810855a76d1cb44d7ea9f65bf1d6142199da5"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/16_05__hugging_happy__053HPS1G.mp4",
+        "bpm": 72.0,
+        "mean_psnr_db": 54.12559001027306,
+        "feature_archive_sha256": "7009d24977b2f0591b975c842e96212e318bb35b2b3f1367dbeacda6bdfbd514"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/16_05__podium_speech_happy__053HPS1G.mp4",
+        "bpm": 77.0,
+        "mean_psnr_db": 54.574395488796476,
+        "feature_archive_sha256": "510dc23ebf0e09ba6c11205a1c7050041c76d2bd5c05490c367848458b862578"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/16_08__talking_against_wall__8Q7JCS95.mp4",
+        "bpm": 64.0,
+        "mean_psnr_db": 54.09722996145881,
+        "feature_archive_sha256": "3181bfd61c6716c99f00f11e5970707b44025d7ad4cfad05cb00a87c05d4b51c"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/16_28__kitchen_still__U757192N.mp4",
+        "bpm": 67.0,
+        "mean_psnr_db": 54.125313756758295,
+        "feature_archive_sha256": "0ac68fc5fc2e43151517e19e79cc217c6c409fb298e6e4ab25bee1dedc0ff310"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/18_27__talking_against_wall__NYHE8D0J.mp4",
+        "bpm": 70.0,
+        "mean_psnr_db": 54.12114367120881,
+        "feature_archive_sha256": "10fc18bf27f1eca1c7e890323ebdaa59414418aeb1737548c613057adfd44fcb"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/19_24__talking_angry_couch__W1DEM0XM.mp4",
+        "bpm": 74.0,
+        "mean_psnr_db": 54.15486912679828,
+        "feature_archive_sha256": "553136420b90cba0ba7a010ec3c2dd329ea4800114994e2879e17073c3dd876a"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/20_26__kitchen_still__34DJQS3E.mp4",
+        "bpm": 76.0,
+        "mean_psnr_db": 54.12999192961526,
+        "feature_archive_sha256": "bb71504f4ff8284a874c7f8cb1d1168122b669547049e045ab6cfe1efd559e50"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/22_10__kitchen_still__J2HR5HKH.mp4",
+        "bpm": 81.0,
+        "mean_psnr_db": 54.197616861013145,
+        "feature_archive_sha256": "6032050ea539431eb8b40bed948aacba0a65d7e519eca9930abc757609523ac1"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/22_10__outside_talking_still_laughing__J2HR5HKH.mp4",
+        "bpm": 64.0,
+        "mean_psnr_db": 55.24507597838025,
+        "feature_archive_sha256": "bc76608d10bb98bc0b12e4a5349d785268b151888a806d0bf20f2f1116d2cfe8"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/23_24__talking_angry_couch__MDSDXSNU.mp4",
+        "bpm": 74.0,
+        "mean_psnr_db": 54.13155036781327,
+        "feature_archive_sha256": "1131e243ed5d19ee4a3c1e4b7c12e408a33cc8b55cb08c4c633a1769fd5e9303"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/24_19__podium_speech_happy__QD5K7BP2.mp4",
+        "bpm": 75.0,
+        "mean_psnr_db": 54.94115882787697,
+        "feature_archive_sha256": "cb07a41be22092b4bdb0b7afb12280fbd62ad80b71b994c97bd8c45844fae7c9"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/24_23__talking_angry_couch__MDSDXSNU.mp4",
+        "bpm": 72.0,
+        "mean_psnr_db": 54.20242560243029,
+        "feature_archive_sha256": "d8aaa9d3b2f4ba0a619ee910d560baa769aba79906ec30006901d270aa10c154"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/26_13__talking_against_wall__DZP10XW4.mp4",
+        "bpm": 69.0,
+        "mean_psnr_db": 54.11103951564006,
+        "feature_archive_sha256": "bd116294c9bce28b5dc6195111c3efeeaba16e65ab93a20d4e04fb5849469c67"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/27_01__podium_speech_happy__S2YCUY48.mp4",
+        "bpm": 82.0,
+        "mean_psnr_db": 55.83601705454044,
+        "feature_archive_sha256": "cd56eb334db8518f7a1a237378a1f85c25a002059022841e7b2295c3c620e9cb"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/27_18__hugging_happy__NYHE8D0J.mp4",
+        "bpm": 75.0,
+        "mean_psnr_db": 54.12432882169993,
+        "feature_archive_sha256": "b43fb998e435d92f50a461a793eed5e2be8ae56ae5979dc382ae7dfad25b3aed"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/28_05__talking_angry_couch__V20UNLJ5.mp4",
+        "bpm": 66.0,
+        "mean_psnr_db": 54.197111503445996,
+        "feature_archive_sha256": "b143712b184f2942fb342d04b120529cbd69706f3d4ad14c309cc9488424993f"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/28_08__kitchen_still__HIOU8Z8I.mp4",
+        "bpm": 80.0,
+        "mean_psnr_db": 54.43899864654776,
+        "feature_archive_sha256": "f6d8b911a36973d584b749784d0c61bc9c36d7b57816095eb8083b93b93d54bd"
+      }
+    ],
+    "variant_d": [
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/01_04__hugging_happy__GBC7ZGDP.mp4",
+        "bpm": 62.0,
+        "mean_psnr_db": 54.14077993113842,
+        "feature_archive_sha256": "4f7e7feda801a96a3e38ae74d7936eb07ec65421323e856f85227a8bdff58834"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/01_04__talking_angry_couch__0XUW13RW.mp4",
+        "bpm": 80.0,
+        "mean_psnr_db": 54.17919939505972,
+        "feature_archive_sha256": "f04fda7f31902d2eaedefd99719195574b2090e060d10899e30704d9ef10106d"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/01_27__talking_against_wall__ZYCZ30C0.mp4",
+        "bpm": 67.0,
+        "mean_psnr_db": 54.22856299214044,
+        "feature_archive_sha256": "75693e1e25880da3d204d963e3e1f6d8333050767da716080aaef89f7bf7f785"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/02_13__outside_talking_still_laughing__2YSYT2N3.mp4",
+        "bpm": 63.0,
+        "mean_psnr_db": 54.82187798648681,
+        "feature_archive_sha256": "b7ddf77619d713a0fdfec2e01f4c78e79c34cab79e01e69a07c0728c25d628fd"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/03_13__hugging_happy__GBYWJW06.mp4",
+        "bpm": 69.0,
+        "mean_psnr_db": 54.138242317453624,
+        "feature_archive_sha256": "d9ca6fbcd66ff260140ab6f4147a12d7f36f7813c8b26de66a25470936bd5a95"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/03_20__talking_against_wall__9NFWR304.mp4",
+        "bpm": 66.0,
+        "mean_psnr_db": 54.12791937180236,
+        "feature_archive_sha256": "1edfd2713fef3e4673f8ce4af5b5589e6124cf04e43e994bb7531722da43aa0a"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/03_20__talking_angry_couch__61SVZ2J7.mp4",
+        "bpm": 78.0,
+        "mean_psnr_db": 54.245788087299324,
+        "feature_archive_sha256": "1ad0bc759e41d94b3de6fbf2a835646d0d8e65d7931178688855575421ece0e3"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/05_08__kitchen_still__LVIZ2X8P.mp4",
+        "bpm": 71.0,
+        "mean_psnr_db": 54.19560468755952,
+        "feature_archive_sha256": "4652c37f4cc9b2bb4ef6e759a4231ead1b915282a8fc8d4318c8450f0acc70fa"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/05_08__talking_against_wall__PRBCE28Z.mp4",
+        "bpm": 65.0,
+        "mean_psnr_db": 54.131194481784064,
+        "feature_archive_sha256": "18c8ea8edc90a8483520a55856f8508b9e4afe3f41171ca63215733efc67c911"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/06_25__talking_angry_couch__MI9BDQ7M.mp4",
+        "bpm": 70.0,
+        "mean_psnr_db": 54.204987667694795,
+        "feature_archive_sha256": "4f2b9bd8d4fe415a84e6f82e12c9f098e50a6798352123f861fea30b19f95e0f"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/07_15__kitchen_still__9Z2MLKVX.mp4",
+        "bpm": 77.0,
+        "mean_psnr_db": 54.157380193978696,
+        "feature_archive_sha256": "c6c35f765b8ba7b46c0862f90dfad5273f0cdaff4676e1596cce99f5e0384557"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/08_05__kitchen_still__UNN7ZGKO.mp4",
+        "bpm": 71.0,
+        "mean_psnr_db": 54.22407876156786,
+        "feature_archive_sha256": "0e8c6ad9f512d4179cc4624233e7e0db38992276676f778a1456c9bebbd1b6fb"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/09_01__talking_angry_couch__P70H1JB0.mp4",
+        "bpm": 73.0,
+        "mean_psnr_db": 54.17177228936416,
+        "feature_archive_sha256": "2998e3888e18dce9f0e9fa45a683d7e12d9a35ac2539a1ee297632e44be89702"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/09_18__outside_talking_still_laughing__3VP8836C.mp4",
+        "bpm": 65.0,
+        "mean_psnr_db": 54.57049015908578,
+        "feature_archive_sha256": "eb87da45916975187ba395a0b9d8c91eafe0dbd77320f5b686bd0f8bc5fd6f24"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/10_22__podium_speech_happy__EHARPYBT.mp4",
+        "bpm": 82.0,
+        "mean_psnr_db": 54.14285853237306,
+        "feature_archive_sha256": "ad132600ef60bd50ffe601e7b596c909220be35179518d748697adeda277835f"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/11_25__podium_speech_happy__JX0SAMTC.mp4",
+        "bpm": 76.0,
+        "mean_psnr_db": 54.345465041296805,
+        "feature_archive_sha256": "3c2030fc679020e748cf2a40b7bb016d52a6a6755a461be50c445d775d1ac7b0"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/12_06__talking_against_wall__3K21NFNM.mp4",
+        "bpm": 68.0,
+        "mean_psnr_db": 54.13064148737692,
+        "feature_archive_sha256": "3dadb60b24ee56e07131ef3fc79133db9698f1c990982c3fd4c52a8b20245a9a"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/12_15__kitchen_still__RK17XFJ9.mp4",
+        "bpm": 81.0,
+        "mean_psnr_db": 54.23867498779025,
+        "feature_archive_sha256": "9695db12f2d98d1587cde6e44d2577a0d8187e6ca8ac4c160d689ef1d9707789"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/15_06__podium_speech_happy__QRCD27P8.mp4",
+        "bpm": 79.0,
+        "mean_psnr_db": 55.60286112069012,
+        "feature_archive_sha256": "756c141054acd49313157269055726e32ba08c9057c056dcaa88fdb1885df59f"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/16_05__hugging_happy__053HPS1G.mp4",
+        "bpm": 72.0,
+        "mean_psnr_db": 54.13276049422964,
+        "feature_archive_sha256": "116638dd2bed777c150c63487cacccb5f7bb7701e5d093177e378c0770e03f9a"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/16_05__podium_speech_happy__053HPS1G.mp4",
+        "bpm": 77.0,
+        "mean_psnr_db": 54.58904804986092,
+        "feature_archive_sha256": "e4b455ee180cfc8fc5d158c5d062b8f3f6de5253a60e3f2c0f7325af5686b903"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/16_08__talking_against_wall__8Q7JCS95.mp4",
+        "bpm": 64.0,
+        "mean_psnr_db": 54.12540593183956,
+        "feature_archive_sha256": "4ed5c2142aee68e7e78dd17a11cd6a6c90f4353fee2771df97ba84291a876144"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/16_28__kitchen_still__U757192N.mp4",
+        "bpm": 67.0,
+        "mean_psnr_db": 54.13328351609557,
+        "feature_archive_sha256": "5ecb36e99877a0f2889a31d11f23176cef55f4b4e7bd9c1a39280975341cdec4"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/18_27__talking_against_wall__NYHE8D0J.mp4",
+        "bpm": 70.0,
+        "mean_psnr_db": 54.1296146547679,
+        "feature_archive_sha256": "f478ad60d7ecc0d7be50172e8522e3ff5786a39846c6ecc08e3b8a15d0a3d547"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/19_24__talking_angry_couch__W1DEM0XM.mp4",
+        "bpm": 74.0,
+        "mean_psnr_db": 54.17010562670204,
+        "feature_archive_sha256": "7a500983c192043fd8b54655861202221d5fbe12b6cd8531caf16728394f8369"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/20_26__kitchen_still__34DJQS3E.mp4",
+        "bpm": 76.0,
+        "mean_psnr_db": 54.13569103867951,
+        "feature_archive_sha256": "1dce39fd02cea7f8f05c18484c3facb707e77fbbe6a15349e81ea6b4e92cf626"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/22_10__kitchen_still__J2HR5HKH.mp4",
+        "bpm": 81.0,
+        "mean_psnr_db": 54.21522111957536,
+        "feature_archive_sha256": "14ee8fbbdda860f4719f46de523d2b8349d09f5d7afa425596d3cc56f12cad0b"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/22_10__outside_talking_still_laughing__J2HR5HKH.mp4",
+        "bpm": 64.0,
+        "mean_psnr_db": 55.25011872741237,
+        "feature_archive_sha256": "796cf5298ce9a04fa9dc2f980e2d60ce7b0d06321b06d130e637acd2652ddfa5"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/23_24__talking_angry_couch__MDSDXSNU.mp4",
+        "bpm": 74.0,
+        "mean_psnr_db": 54.14516092598891,
+        "feature_archive_sha256": "c966ad930f02a36795e2327aa2d589d0b3187195f06edc0ec0131c1ca541b849"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/24_19__podium_speech_happy__QD5K7BP2.mp4",
+        "bpm": 75.0,
+        "mean_psnr_db": 54.94613995101706,
+        "feature_archive_sha256": "a6874fea306120b324c16deed8d5ac49603d4d4eea76cc9ee91f504ef35c5a81"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/24_23__talking_angry_couch__MDSDXSNU.mp4",
+        "bpm": 72.0,
+        "mean_psnr_db": 54.20880258128246,
+        "feature_archive_sha256": "3f7ea84bef8ac88f2adb44e2ec653848f6e3ba78d3e42f0c7e8e5678ad096b98"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/26_13__talking_against_wall__DZP10XW4.mp4",
+        "bpm": 69.0,
+        "mean_psnr_db": 54.13202586038017,
+        "feature_archive_sha256": "b395111dde6738c8d3b7854d564866ed2ed818683786e1a295228ad1c81502ce"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/27_01__podium_speech_happy__S2YCUY48.mp4",
+        "bpm": 82.0,
+        "mean_psnr_db": 55.8395204629568,
+        "feature_archive_sha256": "eda296ec22855a3809310f7fbeb06ef29c0e856ed2df136df8c889a2e5dc59e0"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/27_18__hugging_happy__NYHE8D0J.mp4",
+        "bpm": 75.0,
+        "mean_psnr_db": 54.13657740788138,
+        "feature_archive_sha256": "15ad09471e73cc2493688c51f9b8136a9235c4dcabb54bf73501cecc3ffc388e"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/28_05__talking_angry_couch__V20UNLJ5.mp4",
+        "bpm": 66.0,
+        "mean_psnr_db": 54.21169050888032,
+        "feature_archive_sha256": "38146281bfa75824270967b356096f87352fd2f4b2085b2db506370aedf683ec"
+      },
+      {
+        "video_id": "DFD_manipulated_sequences/DFD_manipulated_sequences/28_08__kitchen_still__HIOU8Z8I.mp4",
+        "bpm": 80.0,
+        "mean_psnr_db": 54.44718152917367,
+        "feature_archive_sha256": "8a3e45ed24dea03ddb2de662087527e90ffc8e86cfc865718d82e3ae51be2f08"
+      }
+    ]
+  },
+  "portable_model_sha256": "a3fbe70036506a7e9d2980e9cdcb33a39ea3d1e7f578172bf9dcba9968cec058",
+  "implementation_sha256": {
+    "rppg_core.py": "175db7a637c5cc8d6df6cc88b120169fe7b6d95ff36a6c8aabee62b738da5d52",
+    "deepfake_detector.py": "e9573c5eddca0f71060b8b4c37b358bc88f932ec73ae6239879b3d1dad7a92ca",
+    "pulse_attacker.py": "2501833433035a47935cd412fbe554848e00ff3520716d637d485724e663a400",
+    "spoof_defense.py": "3aea8b4b4f61b921f758bf9def8d76563e38d0922878685c321dac0534be94d9",
+    "forensics_benchmark.py": "7c45720623a4fd91d536d4f4f53fb073bd4e5b393c2b4dc6e3ce0e2febe74f42"
+  },
+  "environment": {
+    "python": "3.12.13",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "packages": {
+      "numpy": "2.5.5",
+      "scipy": "1.18.1",
+      "scikit-learn": "1.9.1",
+      "opencv-contrib-python": "5.1.0.95",
+      "mediapipe": "1.2.3",
+      "matplotlib": "3.11.2",
+      "imageio-ffmpeg": "0.8.2"
+    }
+  }
+}

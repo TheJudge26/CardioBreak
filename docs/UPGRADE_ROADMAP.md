@@ -48,10 +48,10 @@ Ground rules:
 | 2.2 SVM warning cleanup | Complete, including Starlette test-client warning cleanup |
 | 2.3 Camera/clip pipeline extraction | Complete; standalone detection badge remains optional |
 | 3.1 Multiplicative modulation | Implementation verified; real 36-clip benchmark pending data (Step 3.1.2 not complete) |
-| 3.2 Multi-harmonic Variant D | Implemented; real DFD research run pending data |
+| 3.2 Multi-harmonic Variant D | Implemented and measured on 36 original TP fakes during Step 4.2; compression survival remains pending |
 | 3.3 Attack compression-survival sweep | Implemented and tested; real attacked-DFD sweep pending data |
 | 4.1 Expanded identity clusters | Multi-corpus loader/matching, pair-failure isolation, bootstrap metadata and `make bootstrap` implemented; real `>=20`-component run and revised CIs pending FF++ c23 data |
-| 4.2 Spoof-aware defenses | Implementation verified; full DFD cohort staged and real clean/A-D evaluation running locally |
+| 4.2 Spoof-aware defenses | Complete: real matched clean/A-D comparison, paired CIs, audited JSON and Figure 6; no demonstrated defense gain |
 
 ## Phase 1: UI model fidelity, docs and presentation
 
@@ -172,8 +172,10 @@ definition. The offline path reuses the seeded HRV phase, adds
 `±12%` depth, and normalizes each requested window to its amplitude. The live
 path uses the same seeded carrier/envelope causally with a conservative bound,
 so it does not peek at future frames. Variant D is selectable in Act 3 and is
-accepted by the offline attack runner and presenter-pack manifest. No D bypass,
-AUC, or PSNR research result is claimed until real clips are run.
+accepted by the offline attack runner and presenter-pack manifest. The Step 4.2
+real run measured D on the 36 original TP fakes: 36.1% bypass, full 122-clip
+attacked AUC 0.6062 and PSNR 54.36 dB at amplitude 0.8. These results are separate
+from the published A-C table; D-specific bootstrap and compression remain pending.
 
 Verification includes exact `0.25²` second-harmonic power and respiratory
 sidebands without HRV, seeded HRV spectral bands, peak normalization, FFV1 pulse
@@ -277,7 +279,7 @@ baseline signature, reports clean and A-D ROC curves, and exports
 skips. The existing RGB/ROI/landmark cache versions and portable DFD model are
 unchanged.
 
-Nine focused synthetic tests exercise the residual and harmonic features,
+Eleven focused synthetic tests exercise the residual and harmonic features,
 perimeter extraction/cache behavior and cleanup, aligned feature windows,
 identity-disjoint A-D scoring, missing-artifact/provenance handling, `fig6`
 export, and compact feature archives surviving FFV1 cleanup. Set
@@ -286,9 +288,17 @@ aligned 51+10 windows before temporary-video deletion. Each separate archive
 records the original clean-fold signature, attack identity, source/model hashes,
 feature ordering and extraction settings; the defense runner validates these
 before accepting an archived attack. Resuming regenerates missing archives.
-The full suite passes 173 tests with `PYTHONWARNINGS=error`, zero failures/skips,
-and no Python warnings; all 29 source/test files compile and `git diff --check`
-passes.
+`compute_spoof_defense_bootstraps` adds paired 61-minus-51 AUC intervals from
+1,000 whole-component draws over fixed OOF predictions, retaining clean scores
+outside each variant's attacked subset. Tests check component sampling, paired
+cohort validation and zero gain for identical predictions. Figure 6 explicitly
+labels the 51-feature comparator as a refit on the same usable windows. The
+report exporter in `scripts/finalize_spoof_defense.py` checks source hashes,
+original fold membership, identity separation, matched controls and prediction
+AUCs before writing compact JSONs under `docs/results/` and the report figure.
+The full suite passes 175 tests in 784.451 seconds with `PYTHONWARNINGS=error`,
+zero failures/skips and no Python warnings. All 30 source/test/script Python
+files compile and `git diff --check` passes.
 
 On 2026-12-09 the supplied public Drive was inventoried (3,432 DFD videos), and
 the seeded `MAX_PAIRS=80` selection was staged under `data/step42/dfd_dataset`:
@@ -297,8 +307,23 @@ Original Drive caches remain untouched; local portable copies are at
 `data/step42/cache/m2_roi_signals`. Rebuilding the frozen baseline reproduces
 the published `0.6685483871` AUC on 122 usable clips (62 real, 60 fake), with
 36 true-positive attack targets and five connected identity components.
-The clean perimeter and A-D extraction jobs are running; research defense
-measurements must only be reported after both finish and scoring completes.
+The clean perimeter job completed for all 122 baseline clips and 348 windows
+with no per-clip failures. All 144 A-D attacks completed (36 original targets
+per variant), and every archived feature artifact passed validation. Pair matching
+leaves 116 clean clips/335 windows and 35 targets per variant for both refitted
+models; six unmatched clean clips and the corresponding attack target are
+explicitly excluded. Clean AUC rises from 0.6837 to 0.6959, but attacked AUC
+changes are mixed and every paired 95% interval includes zero. Targeted fake
+acceptance rises under every variant. This completes the requested evaluation
+with no demonstrated spoof-resistance gain under clean-only training.
+
+Figure 6 is saved in `docs/figures/fig6_defense_roc.png` and embedded in REPORT
+Section 6.8. Audited predictions/intervals and source/fold/artifact provenance
+are tracked in `docs/results/step42_spoof_defense.json` and
+`docs/results/step42_provenance.json`. The audit verifies all staged source
+SHA-256 values, original fold membership, train/test identity isolation,
+matched controls, equal window counts and AUCs recomputed from predictions.
+Five identity components remain a limitation; Step 4.2 does not complete 4.1.
 
 Reproduce locally with `make attack DRIVE_DATA=data/step42 MAX_PAIRS=80
 MAX_CLIPS=36 KEEP_SAMPLE_VIDEOS=1 PURGE_ATTACKS=True

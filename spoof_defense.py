@@ -498,6 +498,91 @@ def _roc_record(labels: np.ndarray, scores: np.ndarray) -> dict:
     }
 
 
+def compute_spoof_defense_bootstraps(
+    result: dict,
+    video_meta: dict[str, dict],
+    *,
+    n_boot: int = 1000,
+    ci: float = 0.95,
+    seed: int = 42,
+) -> dict:
+    """Bootstrap paired 61-minus-51 AUC gains over whole identity components.
+
+    Each draw uses the same videos for both models. Attack scenarios replace
+    only the supplied fake scores and retain the other clean OOF predictions.
+    Models remain fixed; these intervals describe uncertainty in this evaluated
+    cohort, not the variability of refitting models on new training samples.
+    """
+    from forensics_benchmark import bootstrap_subject_metric
+
+    model_names = ("baseline", "spoof_aware")
+    clean = {}
+    for model in model_names:
+        rows = result["clean"][model]["predictions"]
+        clean[model] = {row["video_id"]: row for row in rows}
+        if len(clean[model]) != len(rows):
+            raise ValueError("Clean predictions contain duplicate video IDs")
+    video_ids = sorted(clean["baseline"])
+    if not video_ids or set(video_ids) != set(clean["spoof_aware"]):
+        raise ValueError("Both models must use the same non-empty clean cohort")
+    if set(video_ids) - set(video_meta):
+        raise ValueError("video_meta must include every evaluated clean video")
+    labels = np.asarray([video_meta[vid]["label"] for vid in video_ids])
+    if set(labels) != {0, 1}:
+        raise ValueError("The clean cohort must contain both binary classes")
+    for model in model_names:
+        if any(clean[model][vid]["true_label"] != video_meta[vid]["label"] for vid in video_ids):
+            raise ValueError("Clean prediction labels differ from video_meta")
+
+    components, component_ids = _find_connected_components([
+        (str(video_meta[vid]["source_id"]), str(video_meta[vid]["target_id"]), int(label))
+        for vid, label in zip(video_ids, labels)
+    ])
+    scenarios = {"clean": clean}
+    for variant, curves in result.get("attacked", {}).items():
+        overrides = {}
+        for model in model_names:
+            rows = curves[model]["predictions"]
+            overrides[model] = {row["video_id"]: row for row in rows}
+            if len(overrides[model]) != len(rows):
+                raise ValueError(f"{variant}: duplicate attacked video IDs")
+        targets = set(overrides["baseline"])
+        if targets != set(overrides["spoof_aware"]):
+            raise ValueError(f"{variant}: models must use the same attacked cohort")
+        if any(vid not in clean["baseline"] or video_meta[vid]["label"] != 1 for vid in targets):
+            raise ValueError(f"{variant}: attacks must replace clean-cohort fakes")
+        scenarios[variant] = {model: clean[model] | overrides[model] for model in model_names}
+
+    intervals = {}
+    for name, predictions in scenarios.items():
+        paired = np.asarray([
+            [label, predictions["baseline"][vid]["mean_prob"], predictions["spoof_aware"][vid]["mean_prob"]]
+            for vid, label in zip(video_ids, labels)
+        ], dtype=np.float64)
+        if not np.all(np.isfinite(paired)) or np.any((paired[:, 1:] < 0) | (paired[:, 1:] > 1)):
+            raise ValueError(f"{name}: model probabilities must be finite and in [0, 1]")
+
+        def paired_auc_gain(items):
+            sample = np.asarray(items, dtype=np.float64)
+            if len(np.unique(sample[:, 0])) < 2:
+                return None
+            return float(
+                roc_auc_score(sample[:, 0], sample[:, 2])
+                - roc_auc_score(sample[:, 0], sample[:, 1])
+            )
+
+        intervals[name] = bootstrap_subject_metric(
+            component_ids, paired, paired_auc_gain, n_boot=n_boot, ci=ci, seed=seed
+        )
+    return {
+        "sampling_unit": "connected_identity_component",
+        "num_components": len(components),
+        "n_boot": n_boot, "seed": seed, "confidence": ci,
+        "training_refitted_per_draw": False,
+        "scenarios": intervals,
+    }
+
+
 def evaluate_spoof_aware_models(
     clean_features_by_video: dict[str, tuple[np.ndarray, np.ndarray]],
     video_meta: dict[str, dict],
@@ -716,6 +801,8 @@ def run_spoof_aware_benchmark(
     n_splits: int = 5,
     seed: int = 42,
     ffpp_dataset_root: str | Path | None = None,
+    n_boot: int = 1000,
+    ci: float = 0.95,
 ) -> dict:
     """Run clean and saved A-D attacked comparisons using held-out identity folds.
 
@@ -870,12 +957,16 @@ def run_spoof_aware_benchmark(
         "window_sec": window_sec, "step_sec": step_sec,
         "target_height": target_height, "seed": seed,
         "n_splits": effective_splits,
+        "n_boot": n_boot, "ci": ci,
     }
     result["attacked_video_counts"] = {
         variant: len(values) for variant, values in attacked_features.items()
     }
     result["skipped"] = skipped
     result["attack_results_path"] = str(attack_file)
+    result["paired_auc_gain_bootstrap"] = compute_spoof_defense_bootstraps(
+        result, metadata, n_boot=n_boot, ci=ci, seed=seed,
+    )
     figures = generate_benchmark_plots(
         {"spoof_defense": result}, figures_dir=figures_dir
     )
