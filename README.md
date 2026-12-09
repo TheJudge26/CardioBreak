@@ -27,6 +27,7 @@ CardioBreak/
 ├── deepfake_detector.py    # Step 2: Identity-disjoint DFD/FF++ coherence & spectral detector
 ├── pulse_attacker.py       # Step 3: Lossless FFV1 + TPDF synthetic pulse injector (Variants A/B/C/D)
 ├── forensics_benchmark.py  # Step 4: Corneal study, H.264/window sweeps, 1,000-iter CIs & plots
+├── spoof_defense.py        # Step 4.2: Separate perimeter/RGB spoof features and A-D evaluation
 ├── webcam_demo.py          # Interactive webcam & video-playlist rPPG viewer
 ├── ui/                     # Local FastAPI + WebSocket Live Forensic Lab web console
 ├── Makefile                # Short presentation & workflow commands (`make help`)
@@ -46,9 +47,10 @@ CardioBreak/
 └── tests/
     ├── __init__.py
     ├── test_rppg_core.py            # Core rPPG signals, portable caches & tracker lifecycle (52 tests)
-    ├── test_deepfake_detector.py    # Detector, SVM calibration, portable weights & splits (24 tests)
-    ├── test_pulse_attacker.py       # Modulation, TPDF, Variant D, FFV1 & paired OOF tests (17 tests)
-    ├── test_forensics_benchmark.py  # Benchmark, corneal, bitrate & demo UI tests (13 tests)
+    ├── test_deepfake_detector.py    # Detector, SVM calibration, portable weights & splits (29 tests)
+    ├── test_pulse_attacker.py       # Modulation, TPDF, Variant D, H.264 sweep & paired OOF tests (20 tests)
+    ├── test_forensics_benchmark.py  # Benchmark, multi-corpus evaluation & demo viewer tests (16 tests)
+    ├── test_spoof_defense.py        # Perimeter/RGB counter-features, OOF A-D comparison & fig6 (7 tests)
     └── test_ui.py                   # Live Forensic Lab API, pipelines, WebSocket & H.264 (47 tests)
 ```
 
@@ -58,7 +60,7 @@ The web console's `PreviewWorker` in `ui/capture.py` owns capture handles, sourc
 
 ## Quick Start (Local — No Datasets Required)
 
-> **Python Note:** The project's `.venv` uses `Python 3.12` for MediaPipe and the FastAPI/Uvicorn console. The `153` offline tests mock MediaPipe calls and require no datasets or camera. Codec tests use the real FFmpeg executable bundled with `imageio-ffmpeg`. `make test` treats both `ResourceWarning` and `FutureWarning` as errors. Current Starlette test clients use `httpx2`; requirements also retain `httpx` for older FastAPI/Starlette versions.
+> **Python Note:** The project's `.venv` uses `Python 3.12` for MediaPipe and the FastAPI/Uvicorn console. The `171` offline tests mock MediaPipe calls and require no datasets or camera. Codec tests use the real FFmpeg executable bundled with `imageio-ffmpeg`. `make test` treats both `ResourceWarning` and `FutureWarning` as errors. Current Starlette test clients use `httpx2`; requirements also retain `httpx` for older FastAPI/Starlette versions.
 
 ### 1. Set Up Environment
 ```powershell
@@ -106,6 +108,75 @@ For a different mount, run `make prepare DRIVE_DATA="H:/My Drive/CardioBreak_Dat
 
 Drive-dependent Make targets check `DRIVE_DATA` first and print a setup tip if the folder is missing. `make ui`, `make webcam`, and `make test` work without a Drive mount.
 
+### Combined DFD + FaceForensics++ evaluation (Upgrade Step 4.1)
+
+`make detector` and `make benchmark` use the DFD dataset on Drive by default.
+To include a separately downloaded FaceForensics++ c23 dataset, pass its root:
+
+```powershell
+make detector FFPP_DATASET="D:/datasets/faceforensics_c23"
+make benchmark FFPP_DATASET="D:/datasets/faceforensics_c23"
+```
+
+The combined loader matches FF++ fakes only to their target's original FF++
+video and DFD fakes only to their same-corpus, same-scene DFD real. Before
+connected-component splitting, IDs are namespaced as `dfd_<id>` and
+`ffpp_<id>`; UBFC remains reserved for heart-rate MAE validation. The benchmark
+JSON records usable video count, identity-component count, corpus counts, and
+1,000-iteration component-bootstrap intervals. Combined benchmarks require at
+least 20 usable components by default; the Python API accepts an explicit
+`min_identity_components` override for smaller diagnostics. FF++ c40/raw copies
+in a mixed download tree are excluded. ROI caches are separated by corpus and
+FF++ method while retaining the existing DFD cache location and schemas. A
+requested corpus must contain its own same-corpus matched real/fake pairs.
+Combined detector and window-sweep runs drop both pair members if either video
+fails feature extraction, keeping real controls matched to the fake cohort.
+
+Combined runs write `cache/detector_results_dfd_ffpp.json` and
+`cache/benchmark_results_dfd_ffpp.json`, with intermediate benchmark files below
+`cache/benchmark_dfd_ffpp/dfd_ffpp/<baseline signature>/`. To compute paired M3
+intervals, first rerun attacks with the same corpora, `MAX_PAIRS`, and frozen
+folds, for example `make attack FFPP_DATASET="<c23 root>" MAX_PAIRS=80 MAX_CLIPS=36`.
+This writes `cache/attack_results_dfd_ffpp_additive.json`; the combined benchmark
+uses it when present. Saved attacks from another detector baseline are rejected.
+An absent attack file produces clean-detector intervals with M3 pending. The
+lightweight `make bootstrap FFPP_DATASET="<c23 root>" MAX_PAIRS=80` target
+rebuilds the clean fold and recomputes the 1,000-draw component bootstrap without
+rerunning the corneal, H.264, window, or UBFC sweeps. `make attack` and
+`make attack-compare` now use the same configurable `MAX_PAIRS` as benchmark.
+
+The loader uses FF++ sequence IDs from filenames. Establishing disjoint people
+across repeated sequences would additionally require person-identity metadata.
+Synthetic tests verify grouping and evaluation behavior; real combined-corpus
+measurements and revised CIs remain pending the datasets.
+
+### Spoof-aware counter-defense (Upgrade Step 4.2)
+
+The optional `spoof_defense.py` path compares the identity-disjoint original
+51-feature detector with a separate 61-feature detector. Its ten added window
+features measure skin/perimeter cardiac power contrast and coherence, RGB
+residual from the injection vector per skin ROI and its mean, and second-harmonic
+power relative to the cardiac fundamental per ROI and its mean. The perimeter
+RGB control trace is stored in its own version-1 cache under
+`cache/spoof_defense/perimeter`; the original RGB, ROI, and landmark cache
+schemas and `models/dfd_detector.json` are unchanged.
+
+Generate and retain the attacked clips, then evaluate against the same frozen
+baseline and pair limit:
+
+```powershell
+make attack MAX_PAIRS=80 MAX_CLIPS=36 KEEP_SAMPLE_VIDEOS=36 PURGE_ATTACKS=False
+make defense MAX_PAIRS=80
+```
+
+For DFD + FF++ evaluation, set the same `FFPP_DATASET` on both commands. The
+runner verifies attack provenance and evaluates clean out-of-fold videos plus
+retained attacked true-positive fakes from Variants A–D. It reports missing or
+pruned attack files as skipped samples, and writes
+`cache/spoof_defense_results.json` and `figures/fig6_defense_roc.png`. Synthetic
+tests cover feature behavior, identity-disjoint scoring, and plotting; no real
+defense gain is claimed until the real attack files and dataset are available.
+
 ### Live Forensic Lab Web Console (`ui/`)
 
 The local web console (`make ui`) walks through all four research stages interactively in your browser:
@@ -133,7 +204,31 @@ make attack-compare COMPARE_CLIPS=36 AMPLITUDE=0.8
 
 `make attack` retains `cache/attack_results.json` for additive runs and uses `cache/attack_results_multiplicative.json` for multiplicative runs, with separate output and ROI-cache directories. Resume checks mode, amplitude, and clean AUC; legacy results without a mode field are treated as additive. `benchmark_modulation_modes` fits the clean identity-disjoint detector folds once and uses identical targets and waveform/dither seeds in both modes. It compares bypass rate, full-baseline ROC-AUC/drop, and PSNR on clips successfully scored in both modes, retaining all other clean scores for AUC. Results include paired counts and per-mode failures in `cache/modulation_comparison.json`, with separate `_additive.json` and `_multiplicative.json` files. Temporary FFV1 videos are purged by default.
 
-The real 36-clip comparison is pending: neither the Drive dataset nor a local DFD dataset is available in the current workspace. Synthetic pulse-recovery and mocked benchmark tests verify implementation behavior; they do not establish an improvement over the published additive results. See [the upgrade roadmap](docs/UPGRADE_ROADMAP.md) for status and subsequent steps.
+The real 36-clip comparison is pending: the shared Drive contains DFD data, but its G: mount is unavailable in this workspace and no local DFD video set is staged. Synthetic pulse-recovery and mocked benchmark tests verify implementation behavior; they do not establish an improvement over the published additive results. See [the upgrade roadmap](docs/UPGRADE_ROADMAP.md) for status and subsequent steps.
+
+### Compression-Resilient Pulse Sweep (Upgrade Step 3.3)
+
+`evaluate_attack_under_compression` accepts an amplitude-to-FFV1 mapping, an
+ordered path list, or a directory containing `amplitude_0p8.mkv`,
+`amplitude_1p2.mkv`, `amplitude_1p6.mkv`, and `amplitude_2p2.mkv`. For every
+amplitude it calls the real `reencode_h264_bitrate` encoder at `2000`, `1000`,
+and `500 kbps`, then scores the encoded clip with the same frozen,
+identity-disjoint OOF detector fold used for the clean source.
+
+Each result records target/measured file bitrate, encoded size and duration,
+FFV1-to-H.264 PSNR, attack PSNR, detector probability and bypass survival. If
+the attack record includes `target_bpm` (or `bpm`), the sweep also extracts
+compressed ROI traces and records recovered BPM, pulse error, and
+`pulse_survives`. Temporary MP4s are removed by default; `keep_encoded=True`
+requires an explicit `output_dir`.
+
+The function requires a `fold_model` or a `detector_bundle` plus matching
+`video_id`; this prevents a compression result from being treated as an
+independent detector evaluation. Synthetic verification covers the full
+four-amplitude × three-bitrate grid, real bundled-FFmpeg encoding, telemetry,
+survival aggregation, validation, and cleanup. No compression-survival
+research result is claimed until real attacked DFD clips and frozen detector
+folds are available.
 
 ### Variant D: Arterial Harmonic Pulse (Upgrade Step 3.2)
 
@@ -324,9 +419,12 @@ Run `make help` anytime to see every shortcut defined in [Makefile](Makefile):
 | `make attack` | Run adversarial pulse injection bypass test | `MAX_CLIPS=2`, `MODULATION=additive` or `multiplicative`, `AMPLITUDE=0.8` |
 | `make attack-compare` | Compare both modulation modes with one frozen OOF baseline | `COMPARE_CLIPS=36`, `AMPLITUDE=0.8`, `MAX_PAIRS=80`; reports paired counts |
 | `make benchmark` | Run corneal, bitrate, window sweeps & plot generation | Saves locally under `cache/` & `figures/` |
-| `make test` | Run all `153` offline tests (`ResourceWarning` / `FutureWarning` = error) | No datasets needed |
+| `evaluate_attack_under_compression(...)` | Sweep supplied FFV1 attacks through 2M/1M/500k H.264 and report pulse/detector survival | Requires amplitude-labelled inputs and a frozen fold model |
+| `make bootstrap` | Recompute 1,000 M2/M3 component CIs without full stress sweeps | Optional `FFPP_DATASET`, `MAX_PAIRS=80` |
+| `make defense` | Compare M2-51 vs. spoof-aware detector on clean and retained A-D attacks | First run attack with `KEEP_SAMPLE_VIDEOS=36 PURGE_ATTACKS=False`; same `MAX_PAIRS`/corpora |
+| `make test` | Run all `171` offline tests (`ResourceWarning` / `FutureWarning` = error) | No datasets needed |
 | `make test-ui` | Run all `47` UI/API/pipeline tests (all Python warnings = error) | Covers modulation, Variant D recovery, source-switch races, WebSocket/MJPEG streams, trained scoring, H.264 and cleanup |
-| `make test-fast` | Run `13` benchmark & live demo UI tests (`~20s`) | Quick check |
+| `make test-fast` | Run `16` benchmark & live demo UI tests | Quick check |
 | `make test-h264` | Run `6` focused real H.264, playback, cleanup & cancellation checks | Uses bundled FFmpeg; no datasets needed |
 | `make clean` | Clean local `__pycache__`, `cache/`, local test `.mkv`s | Never touches `G:` |
 

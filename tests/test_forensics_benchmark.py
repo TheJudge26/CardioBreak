@@ -25,7 +25,9 @@ from webcam_demo import (
     resolve_video_playlist,
     run_webcam_demo,
 )
-from tests.test_deepfake_detector import build_mock_face_landmarks
+from tests.test_deepfake_detector import build_mock_face_landmarks, _synthesize_roi_pulse_video
+from deepfake_detector import parse_video_identity_metadata, run_deepfake_detector, split_by_connected_identities
+from pulse_attacker import _fit_frozen_detector_folds
 from forensics_benchmark import (
     _load_cached_stage_json,
     bootstrap_ci,
@@ -39,6 +41,8 @@ from forensics_benchmark import (
     reencode_h264_bitrate,
     run_bitrate_sweep,
     run_corneal_study,
+    run_forensics_benchmark,
+    run_window_duration_sweep,
     track_video_landmarks,
 )
 
@@ -143,6 +147,9 @@ class TestBootstrappingAndValidation(unittest.TestCase):
             boot = compute_saved_milestone_bootstraps(bundle, m3_path, n_boot=200, seed=42)
 
             self.assertAlmostEqual(boot["m2"]["video_roc_auc_ci"]["point_estimate"], 1.0)
+            self.assertEqual(boot["m2"]["num_videos"], 20)
+            self.assertEqual(boot["m2"]["num_identity_components"], 10)
+            self.assertEqual(boot["m2"]["videos_by_corpus"], {"DFD": 20})
             self.assertAlmostEqual(boot["m3"]["variant_b"]["bypass_rate_ci"]["point_estimate"], 0.6)
             self.assertGreater(boot["m3"]["variant_b"]["auc_drop_ci"]["point_estimate"], 0.0)
 
@@ -156,6 +163,166 @@ class TestBootstrappingAndValidation(unittest.TestCase):
             with redirect_stdout(io.StringIO()):
                 loaded = _load_cached_stage_json(primary, "Corneal Study", fallback_path=legacy)
             self.assertEqual(loaded, {"iou_roc_auc": 0.51})
+
+
+class TestMulticorpusEvaluation(unittest.TestCase):
+
+    def test_extraction_failures_remove_both_matched_partners_from_combined_runs(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            dfd, ffpp = root / "dfd", root / "ffpp"
+            for corpus in (dfd, ffpp):
+                original = corpus / ("DFD_original sequences" if corpus == dfd else "original_sequences/youtube/c23/videos")
+                fake = corpus / ("DFD_manipulated_sequences" if corpus == dfd else "manipulated_sequences/FaceSwap/c23/videos")
+                original.mkdir(parents=True)
+                fake.mkdir(parents=True)
+                for i in range(4):
+                    (original / (f"{i:03d}__talking.mp4" if corpus == dfd else f"{i:03d}.mp4")).write_bytes(b"real")
+                    (fake / (f"{i:03d}_{i + 100:03d}__talking__TAG.mp4" if corpus == dfd else f"{i:03d}_{i + 100:03d}.mp4")).write_bytes(b"fake")
+
+            def extract(path, *args, **kwargs):
+                meta = parse_video_identity_metadata(Path(path))
+                if meta["corpus"] == "DFD" and meta["target_id"] == "000" and meta["label"] == 0:
+                    raise RuntimeError("unreadable original")
+                return meta
+
+            def features(meta, **kwargs):
+                if meta["corpus"] == "FF++" and meta["target_id"] == "000" and meta["label"] == 1:
+                    return np.empty((0, 30)), np.empty((0, 21))
+                rng = np.random.default_rng(int(meta["target_id"]) * 10 + meta["label"])
+                values = rng.normal(0, 0.1, size=(2, 51)) + 2 * meta["label"]
+                return values[:, :30], values[:, 30:]
+
+            common = dict(dataset_root=str(dfd), ffpp_dataset_root=ffpp, model_path="unused.task", cache_dir=str(root / "rois"))
+            with patch("pulse_attacker.get_multi_roi_video_signals", side_effect=extract), patch(
+                "pulse_attacker.extract_video_window_features", side_effect=features
+            ):
+                bundle = _fit_frozen_detector_folds(
+                    **common, max_pairs=None, max_seconds=20., window_sec=10.,
+                    step_sec=5., n_splits=5, target_height=720, seed=42,
+                )
+            self.assertEqual(len(bundle["clean_video_predictions"]), 12)
+            self.assertEqual(len(bundle["skipped_videos"]), 4)
+            self.assertEqual(sum("matched partner" in item["reason"] for item in bundle["skipped_videos"]), 2)
+            self.assertTrue(all(not item["target_id"].endswith("000") for item in bundle["video_meta"].values()))
+            for item in bundle["video_meta"].values():
+                self.assertEqual(item["corpus"], "DFD" if item["target_id"].startswith("dfd_") else "FF++")
+
+            with patch("deepfake_detector.get_multi_roi_video_signals", side_effect=extract), patch(
+                "deepfake_detector.extract_video_window_features", side_effect=features
+            ), redirect_stdout(io.StringIO()):
+                detector = run_deepfake_detector(**common, results_path=None, max_pairs=None)
+            self.assertEqual(detector["usable_subset_stats"]["num_videos"], 12)
+            self.assertEqual(detector["usable_subset_stats"]["videos_by_corpus"], {"DFD": 6, "FF++": 6})
+            self.assertTrue(all(model["num_videos"] == 12 for model in detector["models"].values()))
+
+            with patch("forensics_benchmark.get_multi_roi_video_signals", side_effect=extract), patch(
+                "forensics_benchmark.extract_video_window_features", side_effect=features
+            ), redirect_stdout(io.StringIO()):
+                windows = run_window_duration_sweep(**common, results_path=None, max_pairs=None, n_boot=10)
+            self.assertEqual({result["num_usable_videos"] for result in windows["windows"].values()}, {12})
+            json.dumps(bundle["skipped_videos"], allow_nan=False)
+
+    def test_twenty_component_run_fits_disjoint_folds_and_bootstraps_actual_cohort(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            dfd, ffpp = root / "dfd", root / "ffpp"
+            for corpus, count in ((dfd, 2), (ffpp, 38)):
+                original = corpus / ("DFD_original sequences" if corpus == dfd else "original_sequences/youtube/c23/videos")
+                manipulated = corpus / ("DFD_manipulated_sequences" if corpus == dfd else "manipulated_sequences/FaceSwap/c23/videos")
+                original.mkdir(parents=True)
+                manipulated.mkdir(parents=True)
+                for i in range(count):
+                    real_name = f"{i:03d}__talking.mp4" if corpus == dfd else f"{i:03d}.mp4"
+                    fake_name = f"{i:03d}_{i ^ 1:03d}__talking__TAG.mp4" if corpus == dfd else f"{i:03d}_{i ^ 1:03d}.mp4"
+                    (original / real_name).write_bytes(b"real")
+                    (manipulated / fake_name).write_bytes(b"fake")
+
+            def extract(path, *args, **kwargs):
+                meta = parse_video_identity_metadata(Path(path))
+                return _synthesize_roi_pulse_video(
+                    duration_sec=10.0, fs=20.0, is_fake=bool(meta["label"]),
+                    seed=int(meta["target_id"]) * 10 + meta["label"],
+                )
+
+            result_path = root / "benchmark.json"
+            options = dict(
+                dataset_root=str(dfd), ffpp_dataset_root=ffpp,
+                detector_max_pairs=None, results_path=str(result_path),
+                benchmark_cache_dir=str(root / "bench"), figures_dir=str(root / "figures"),
+                detector_results_path=str(root / "missing_detector.json"),
+                attack_results_path=str(root / "missing_attacks.json"),
+                run_corneal=False, run_bitrate=False, run_window=False, run_ubfc=False,
+                n_boot=1000,
+            )
+            with patch("pulse_attacker.get_multi_roi_video_signals", side_effect=extract), patch(
+                "pulse_attacker.split_by_connected_identities", wraps=split_by_connected_identities
+            ) as splitting, redirect_stdout(io.StringIO()):
+                result = run_forensics_benchmark(**options)
+            self.assertEqual(splitting.call_count, 1)
+            pairs = splitting.call_args.args[0]
+            for train, test in split_by_connected_identities(pairs):
+                training = {pairs[i][key] for i in train for key in ("source_id", "target_id")}
+                held_out = {pairs[i][key] for i in test for key in ("source_id", "target_id")}
+                self.assertFalse(training & held_out)
+            m2 = result["bootstraps"]["m2"]
+            self.assertEqual(m2["num_identity_components"], 20)
+            self.assertEqual(m2["num_videos"], 80)
+            self.assertEqual(m2["videos_by_corpus"], {"DFD": 4, "FF++": 76})
+            self.assertEqual(m2["video_roc_auc_ci"]["n_units"], 20)
+            self.assertEqual(m2["video_roc_auc_ci"]["n_boot_valid"], 1000)
+            baseline = result["detector_baseline"]
+            self.assertEqual(len(baseline["baseline_signature"]), 64)
+            self.assertTrue((root / "bench/dfd_ffpp" / baseline["baseline_signature"][:16]).is_dir())
+            self.assertEqual(json.loads(result_path.read_text())["bootstraps"]["m2"], m2)
+            json.dumps(result, allow_nan=False)
+            attacks = [
+                dict(video_id=video["video_id"], clean_prob=video["mean_prob"], attacked_prob=.1, bypassed=True)
+                for video in baseline["clean_video_predictions"] if video["is_true_positive_fake"]
+            ]
+            attack_path = root / "attacks.json"
+            attack_path.write_text(json.dumps({
+                "baseline_signature": baseline["baseline_signature"],
+                "variants": {"variant_d": dict(clips=attacks, mean_psnr_db=54.)},
+            }))
+            paired = compute_saved_milestone_bootstraps(baseline, attack_path, n_boot=1000)
+            m3 = paired["m3"]["variant_d"]
+            self.assertEqual(m3["num_attacked_components"], 20)
+            self.assertEqual(m3["auc_drop_ci"]["n_units"], 20)
+            self.assertEqual(m3["auc_drop_ci"]["n_boot_valid"], 1000)
+            self.assertEqual(m3["attacked_roc_auc_ci"]["n_boot_valid"], 1000)
+            self.assertEqual(m3["bypass_rate_ci"]["point_estimate"], 1.)
+            with patch("forensics_benchmark._fit_frozen_detector_folds", return_value=baseline), redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(RuntimeError, "20 usable.*requires 21"):
+                    run_forensics_benchmark(**options, min_identity_components=21)
+
+    def test_saved_attacks_must_match_combined_baseline_and_clean_predictions(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            attack_path = Path(tmpdir) / "attacks.json"
+            videos, meta, attacks = [], {}, []
+            for corpus in ("DFD", "FF++"):
+                for label in (0, 1):
+                    vid = f"{corpus}/{label}"
+                    probability = .8 if label else .2
+                    videos.append(dict(video_id=vid, true_label=label, pred_label=label, mean_prob=probability))
+                    meta[vid] = dict(source_id=f"{corpus}_S", target_id=f"{corpus}_T", label=label, corpus=corpus)
+                    if label:
+                        attacks.append(dict(video_id=vid, clean_prob=probability, attacked_prob=.1, bypassed=True))
+            bundle = dict(clean_video_predictions=videos, video_meta=meta, baseline_signature="new-folds")
+            payload = dict(baseline_signature="old-folds", variants={"variant_a": dict(clips=attacks, mean_psnr_db=54.)})
+            attack_path.write_text(json.dumps(payload))
+            with self.assertRaisesRegex(ValueError, "different detector baseline"):
+                compute_saved_milestone_bootstraps(bundle, attack_path, n_boot=10)
+            payload["baseline_signature"] = "new-folds"
+            attacks[0]["clean_prob"] = .9
+            attack_path.write_text(json.dumps(payload))
+            with self.assertRaisesRegex(ValueError, "clean probability differs"):
+                compute_saved_milestone_bootstraps(bundle, attack_path, n_boot=10)
+            attacks[0]["clean_prob"] = .8
+            attack_path.write_text(json.dumps(payload))
+            boot = compute_saved_milestone_bootstraps(bundle, attack_path, n_boot=10)
+            self.assertEqual(boot["m3"]["variant_a"]["num_attacked"], 2)
+            self.assertEqual(boot["m3"]["variant_a"]["num_attacked_components"], 2)
 
 
 class TestCornealSpecularReflection(unittest.TestCase):

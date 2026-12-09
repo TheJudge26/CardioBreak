@@ -25,3 +25,15 @@ data/faceforensics_c23/
 
 ### Dual-Identity Connected-Component Splitting
 Every manipulated video connects a `source_id` and a `target_id`. To prevent identity leakage across folds, `deepfake_detector.split_by_connected_identities` groups entire connected actor components into train or test folds. UBFC-rPPG is never mixed into deepfake detection to avoid dataset-shift confounds.
+
+For combined evaluation, pass both roots to
+`deepfake_detector.discover_multicorpus_dataset(dfd_root, ffpp_root)` or use
+`make benchmark FFPP_DATASET="<FF++ c23 root>"` with the DFD Drive mounted.
+`003_017.mp4` is matched to the original target sequence `003.mp4` within FF++;
+DFD retains its target/scene matching. Corpus prefixes (`dfd_`, `ffpp_`) are
+applied before graph splitting, and mixed raw/c40 copies are excluded.
+
+The combined benchmark requires at least 20 usable connected components by
+default and records the actual component/corpus counts after extraction. FF++
+filenames provide sequence IDs; repeated-person identity annotations are needed
+to establish person-level disjointness across sequences.

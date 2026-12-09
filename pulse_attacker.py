@@ -15,11 +15,15 @@ Implements:
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+import re
 import subprocess
 import tempfile
-from typing import Literal
+from typing import Any, Literal
 
 import cv2
 import imageio_ffmpeg
@@ -34,8 +38,11 @@ from rppg_core import (
     create_forehead_roi_mask,
     create_left_cheek_roi_mask,
     create_right_cheek_roi_mask,
+    estimate_bpm_fft,
+    extract_chrom,
     eye_indices,
     face_oval_indices,
+    interpolate_missing_rgb,
     forehead_boundaries,
     get_landmark_points,
     mouth_indices,
@@ -44,12 +51,15 @@ from rppg_core import (
 from deepfake_detector import (
     _aggregate_video_predictions,
     _build_classifier_pipeline,
+    _complete_matched_video_ids,
     build_matched_dfd_pairs,
     discover_dfd_dataset,
+    discover_multicorpus_dataset,
     extract_video_window_features,
     get_multi_roi_cache_path,
     get_multi_roi_video_signals,
     load_multi_roi_cache,
+    roi_cache_dir_for_clip,
     save_multi_roi_cache,
     split_by_connected_identities,
 )
@@ -750,33 +760,55 @@ def _fit_frozen_detector_folds(
     n_splits: int,
     target_height: int | None,
     seed: int,
+    ffpp_dataset_root: str | None = None,
 ):
-    """Rebuild the 5-fold connected-component detector models and clean OOF baseline."""
-    clips = discover_dfd_dataset(dataset_root)
-    selected_videos, _ = build_matched_dfd_pairs(
+    """Rebuild identity-disjoint detector folds and the clean OOF baseline."""
+    clips = (
+        discover_multicorpus_dataset(dataset_root, ffpp_dataset_root)
+        if ffpp_dataset_root
+        else discover_dfd_dataset(dataset_root)
+    )
+    selected_videos, subset_stats = build_matched_dfd_pairs(
         clips, max_pairs=max_pairs, n_splits=n_splits, seed=seed
     )
 
     X_list, y_list, pair_list, vid_list = [], [], [], []
     video_meta = {}
+    skipped_videos = []
+    features_by_video = {}
     for clip in selected_videos:
         try:
             rois = get_multi_roi_video_signals(
                 clip["video_path"],
                 model_path,
-                cache_dir=cache_dir,
+                cache_dir=roi_cache_dir_for_clip(cache_dir, clip),
                 max_seconds=max_seconds,
                 target_height=target_height,
             )
             x_c, x_p = extract_video_window_features(
                 rois, window_sec=window_sec, step_sec=step_sec
             )
-        except Exception:
+        except Exception as exc:
+            skipped_videos.append({"video_id": clip["video_id"], "reason": str(exc)})
             continue
         if len(x_c) == 0:
+            skipped_videos.append({"video_id": clip["video_id"], "reason": "no valid multi-ROI windows"})
             continue
 
-        x_full = np.hstack([x_c, x_p])
+        features_by_video[clip["video_id"]] = np.hstack([x_c, x_p])
+
+    usable_ids = (
+        _complete_matched_video_ids(selected_videos, features_by_video)
+        if ffpp_dataset_root else set(features_by_video)
+    )
+    for clip in selected_videos:
+        vid = clip["video_id"]
+        if vid not in features_by_video:
+            continue
+        if vid not in usable_ids:
+            skipped_videos.append({"video_id": vid, "reason": "matched partner has no usable multi-ROI windows"})
+            continue
+        x_full = features_by_video[vid]
         n_w = len(x_full)
         X_list.append(x_full)
         y_list.append(np.full(n_w, clip["label"], dtype=np.int64))
@@ -789,6 +821,8 @@ def _fit_frozen_detector_folds(
         vid_list.extend([clip["video_id"]] * n_w)
         video_meta[clip["video_id"]] = clip
 
+    if not X_list:
+        raise RuntimeError("No usable multi-ROI windows extracted from detector sources")
     X_all = np.vstack(X_list)
     y_all = np.concatenate(y_list)
     folds = split_by_connected_identities(pair_list, n_splits=n_splits, seed=seed)
@@ -816,12 +850,27 @@ def _fit_frozen_detector_folds(
         reverse=True,
     )
 
+    # Persist provenance with later attack results. Adding a corpus changes
+    # training folds even when a DFD source path and its label stay the same.
+    baseline_key = {
+        "seed": seed, "n_splits": n_splits,
+        "window_sec": window_sec, "step_sec": step_sec,
+        "video_ids": vid_list, "pairs": pair_list,
+        "feature_digest": hashlib.sha256(np.ascontiguousarray(X_all).tobytes()).hexdigest(),
+    }
+    baseline_signature = hashlib.sha256(
+        json.dumps(baseline_key, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+
     return {
         "fold_models": fold_models,
         "video_to_fold": video_to_fold,
         "clean_video_predictions": clean_vpreds,
         "clean_tp_fakes": clean_tp_fakes,
         "video_meta": video_meta,
+        "subset_stats": subset_stats,
+        "skipped_videos": skipped_videos,
+        "baseline_signature": baseline_signature,
     }
 
 
@@ -977,6 +1026,533 @@ def _score_attacked_video_oof(
     }
 
 
+def _video_pair_psnr(
+    reference_path: str | Path,
+    encoded_path: str | Path,
+    *,
+    max_seconds: float | None = None,
+) -> float | None:
+    """Measure frame-aligned PSNR between an FFV1 clip and its H.264 copy.
+
+    The helper deliberately compares decoded frames rather than trusting an
+    encoder-side PSNR filter. OpenCV is already used by the attack pipeline and
+    this keeps the metric consistent on Windows, where the bundled FFmpeg and
+    OpenCV may expose slightly different stream metadata.
+    """
+    ref = cv2.VideoCapture(str(reference_path))
+    enc = cv2.VideoCapture(str(encoded_path))
+    if not ref.isOpened() or not enc.isOpened():
+        ref.release()
+        enc.release()
+        return None
+
+    ref_fps = float(ref.get(cv2.CAP_PROP_FPS))
+    enc_fps = float(enc.get(cv2.CAP_PROP_FPS))
+    fps = ref_fps if np.isfinite(ref_fps) and ref_fps > 0 else enc_fps
+    max_frames = (
+        max(1, int(round(float(max_seconds) * fps)))
+        if max_seconds is not None and max_seconds > 0 and np.isfinite(fps) and fps > 0
+        else None
+    )
+    squared_error = 0.0
+    pixels = 0
+    frame_count = 0
+    try:
+        while max_frames is None or pixels == 0 or frame_count < max_frames:
+            ok_ref, ref_frame = ref.read()
+            ok_enc, enc_frame = enc.read()
+            if not ok_ref or not ok_enc:
+                break
+            if ref_frame.shape[:2] != enc_frame.shape[:2]:
+                enc_frame = cv2.resize(
+                    enc_frame,
+                    (ref_frame.shape[1], ref_frame.shape[0]),
+                    interpolation=cv2.INTER_AREA,
+                )
+            diff = ref_frame.astype(np.float64) - enc_frame.astype(np.float64)
+            squared_error += float(np.sum(diff * diff))
+            pixels += int(diff.size)
+            frame_count += 1
+    finally:
+        ref.release()
+        enc.release()
+
+    if pixels == 0:
+        return None
+    mse = squared_error / float(pixels)
+    return float(10.0 * np.log10((255.0 ** 2) / max(mse, 1e-12)))
+
+
+def _video_duration_seconds(video_path: str | Path) -> float | None:
+    """Return a best-effort decoded duration for file-bitrate telemetry."""
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        cap.release()
+        return None
+    try:
+        fps = float(cap.get(cv2.CAP_PROP_FPS))
+        frames = float(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    finally:
+        cap.release()
+    if not (np.isfinite(fps) and fps > 0 and np.isfinite(frames) and frames > 0):
+        return None
+    return frames / fps
+
+
+def _format_amplitude(amplitude: float) -> str:
+    """Create a stable filename component for an attack amplitude."""
+    return f"{float(amplitude):g}".replace(".", "p")
+
+
+def _normalise_compression_attack_inputs(
+    attacked_ffv1_path: str | Path | Mapping[float | str, Any] | Sequence[Any],
+    amplitudes: Sequence[float],
+) -> dict[float, dict[str, Any]]:
+    """Resolve amplitude-labelled FFV1 paths and optional attack metadata.
+
+    A compression sweep needs one lossless attack clip per amplitude. Callers
+    may provide a mapping ``{amplitude: path_or_record}``, an ordered sequence
+    matching ``amplitudes``, or a directory containing ``amp_0p8``-style files.
+    A single path is accepted only for a one-amplitude diagnostic sweep; this
+    prevents accidentally labelling one signal as four different amplitudes.
+    """
+    requested = [float(value) for value in amplitudes]
+    if not requested or any(not np.isfinite(value) or value <= 0 for value in requested):
+        raise ValueError("amplitudes must be a non-empty sequence of positive finite values")
+    if len(set(requested)) != len(requested):
+        raise ValueError("amplitudes must not contain duplicates")
+
+    records: dict[float, Any] = {}
+    if isinstance(attacked_ffv1_path, Mapping):
+        for raw_amp, value in attacked_ffv1_path.items():
+            try:
+                records[float(raw_amp)] = value
+            except (TypeError, ValueError):
+                raise ValueError(f"Invalid attack amplitude key: {raw_amp!r}") from None
+    elif isinstance(attacked_ffv1_path, Sequence) and not isinstance(
+        attacked_ffv1_path, (str, bytes, Path)
+    ):
+        if len(attacked_ffv1_path) != len(requested):
+            raise ValueError("an ordered attack path sequence must match amplitudes length")
+        records = dict(zip(requested, attacked_ffv1_path))
+    else:
+        path = Path(attacked_ffv1_path)
+        if path.is_dir():
+            candidates = [item for item in path.rglob("*") if item.is_file()]
+            for item in candidates:
+                match = re.search(
+                    r"(?:amp(?:litude)?)[_=-]?(\d+(?:[p.]\d+)?)",
+                    item.stem.lower(),
+                )
+                if match is None:
+                    continue
+                try:
+                    value = float(match.group(1).replace("p", "."))
+                except ValueError:
+                    continue
+                records.setdefault(value, item)
+        else:
+            if len(requested) != 1:
+                raise ValueError(
+                    "one attacked FFV1 path cannot represent multiple amplitudes; "
+                    "provide an amplitude mapping/sequence, a directory, or clean_video_path"
+                )
+            records[requested[0]] = path
+
+    missing = [value for value in requested if value not in records]
+    if missing:
+        formatted = ", ".join(f"{value:g}" for value in missing)
+        raise ValueError(f"No attacked FFV1 clip supplied for amplitude(s): {formatted}")
+
+    resolved: dict[float, dict[str, Any]] = {}
+    for amplitude in requested:
+        value = records[amplitude]
+        if isinstance(value, Mapping):
+            clip_path = value.get("path", value.get("output_path"))
+            metadata = dict(value)
+        else:
+            clip_path = value
+            metadata = {}
+        if not clip_path:
+            raise ValueError(f"Missing attacked FFV1 path for amplitude {amplitude:g}")
+        resolved[amplitude] = {**metadata, "path": Path(clip_path)}
+    return resolved
+
+
+def _recover_compressed_pulse_bpm(
+    video_path: str | Path,
+    *,
+    model_path: str,
+    cache_dir: str | Path,
+    max_seconds: float | None,
+    target_height: int | None,
+    tracked_coords: list[np.ndarray | None] | None = None,
+) -> float | None:
+    """Recover a compressed clip's mean facial CHROM BPM when possible."""
+    try:
+        if tracked_coords:
+            rois = _extract_rois_from_video_with_coords(
+                video_path,
+                model_path=model_path,
+                cache_dir=cache_dir,
+                tracked_coords=tracked_coords,
+                max_seconds=max_seconds,
+                target_height=target_height,
+            )
+        else:
+            rois = get_multi_roi_video_signals(
+                video_path,
+                model_path=model_path,
+                cache_dir=cache_dir,
+                max_seconds=max_seconds,
+                target_height=target_height,
+            )
+        names = ("forehead", "left_cheek", "right_cheek")
+        traces = [np.asarray(rois[name], dtype=np.float64) for name in names]
+        if not traces or any(trace.ndim != 2 or trace.shape[1] != 3 for trace in traces):
+            return None
+        n_frames = min(trace.shape[0] for trace in traces)
+        if n_frames < 30:
+            return None
+        stacked = np.stack([trace[:n_frames] for trace in traces], axis=0)
+        valid = np.all(np.isfinite(stacked), axis=2)
+        combined = np.full((n_frames, 3), np.nan, dtype=np.float64)
+        for frame_idx in np.flatnonzero(np.any(valid, axis=0)):
+            combined[frame_idx] = np.mean(stacked[valid[:, frame_idx], frame_idx], axis=0)
+        combined = interpolate_missing_rgb(combined, max_gap=5)
+        if not np.all(np.isfinite(combined)):
+            return None
+        fps = float(rois.get("fps", 0.0))
+        if not np.isfinite(fps) or fps <= 0:
+            return None
+        pulse = extract_chrom(combined, fs=fps)
+        return float(estimate_bpm_fft(pulse, fs=fps))
+    except (RuntimeError, ValueError, OSError, KeyError, TypeError):
+        return None
+
+
+def evaluate_attack_under_compression(
+    attacked_ffv1_path: str | Path | Mapping[float | str, Any] | Sequence[Any],
+    bitrates_kbps: Sequence[int] = (2000, 1000, 500),
+    model_path: str = "models/face_landmarker.task",
+    fold_model=None,
+    *,
+    amplitudes: Sequence[float] = (0.8, 1.2, 1.6, 2.2),
+    detector_bundle: dict | None = None,
+    video_id: str | None = None,
+    clean_video_path: str | Path | None = None,
+    target_bpm: float | None = None,
+    pulse_tolerance_bpm: float = 8.0,
+    cache_dir: str | Path | None = None,
+    output_dir: str | Path | None = None,
+    keep_encoded: bool = False,
+    results_path: str | Path | None = None,
+    max_seconds: float | None = 15.0,
+    window_sec: float = 10.0,
+    step_sec: float = 5.0,
+    target_height: int | None = 720,
+    preset: str = "ultrafast",
+    tracked_coords: list[np.ndarray | None] | None = None,
+    resume: bool = True,
+    seed: int = 42,
+) -> dict:
+    """Measure attack survival after real H.264 compression.
+
+    ``attacked_ffv1_path`` identifies one lossless FFV1 clip per amplitude. It
+    may be an amplitude-to-path mapping, an ordered path sequence, or a folder
+    containing names such as ``amplitude_0p8.mkv``. A single path is supported
+    for a one-amplitude diagnostic by passing ``amplitudes=(0.8,)``.
+
+    The detector must be a frozen identity-disjoint OOF model. Pass it through
+    ``fold_model`` or provide ``detector_bundle`` and ``video_id`` so the fold
+    used for the source clip can be selected automatically. Each encoded clip
+    is scored with ``_score_attacked_video_oof``. ``bypass_survives`` therefore
+    means that the attack still flips the frozen detector after H.264; it does
+    not claim that the pulse was physiologically recovered independently.
+
+    The returned curve records the attack PSNR (from supplied attack metadata or
+    an optional clean reference), decoded FFV1-to-H.264 PSNR, measured file
+    bitrate, detector probability, and bypass survival at every
+    amplitude/bitrate point. Encoded files are temporary and removed unless
+    ``keep_encoded=True`` is explicitly requested.
+    """
+    if isinstance(bitrates_kbps, (str, bytes)) or not bitrates_kbps:
+        raise ValueError("bitrates_kbps must be a non-empty sequence of positive integers")
+    kbps_list = [int(value) for value in bitrates_kbps]
+    if len(set(kbps_list)) != len(kbps_list) or any(value <= 0 for value in kbps_list):
+        raise ValueError("bitrates_kbps must contain unique positive integers")
+    if keep_encoded and output_dir is None:
+        raise ValueError("output_dir is required when keep_encoded=True")
+    if target_bpm is not None and (not np.isfinite(float(target_bpm)) or float(target_bpm) <= 0):
+        raise ValueError("target_bpm must be positive and finite when supplied")
+    if not np.isfinite(float(pulse_tolerance_bpm)) or float(pulse_tolerance_bpm) <= 0:
+        raise ValueError("pulse_tolerance_bpm must be positive and finite")
+
+    attack_inputs = _normalise_compression_attack_inputs(attacked_ffv1_path, amplitudes)
+    amp_list = [float(value) for value in amplitudes]
+    result_file = Path(results_path) if results_path is not None else None
+
+    # Resolve the frozen fold once. A per-amplitude mapping may still override
+    # this with a fold_model field, which is useful for clips from different
+    # source videos.
+    resolved_fold_model = fold_model
+    if resolved_fold_model is None and detector_bundle is not None:
+        if video_id is None:
+            video_id = str(detector_bundle.get("video_id", "")) or None
+        fold_map = detector_bundle.get("video_to_fold", {})
+        fold_models = detector_bundle.get("fold_models", [])
+        if video_id is not None and video_id in fold_map:
+            resolved_fold_model = fold_models[fold_map[video_id]]
+    records_have_folds = all(
+        attack_inputs[amplitude].get("fold_model") is not None for amplitude in amp_list
+    )
+    if resolved_fold_model is None and not records_have_folds:
+        raise ValueError(
+            "evaluate_attack_under_compression requires fold_model or "
+            "detector_bundle plus a matching video_id"
+        )
+
+    def _attack_psnr(record: dict[str, Any], attacked_path: Path) -> float | None:
+        for key in ("attack_psnr_db", "mean_psnr_db", "psnr_db"):
+            value = record.get(key)
+            try:
+                value = float(value)
+            except (TypeError, ValueError):
+                continue
+            if np.isfinite(value):
+                return value
+        clean = record.get("clean_video_path", clean_video_path)
+        if clean is None:
+            return None
+        return _video_pair_psnr(clean, attacked_path, max_seconds=max_seconds)
+
+    def _load_saved() -> dict:
+        if not (resume and result_file is not None and result_file.is_file()):
+            return {}
+        try:
+            saved = json.loads(result_file.read_text(encoding="utf-8"))
+            if (
+                [float(value) for value in saved.get("amplitudes", [])] == amp_list
+                and [int(value) for value in saved.get("bitrates_kbps", [])] == kbps_list
+            ):
+                return saved
+        except (OSError, TypeError, ValueError, json.JSONDecodeError):
+            pass
+        return {}
+
+    saved = _load_saved()
+    curves: dict[str, dict[str, Any]] = {}
+    for amplitude in amp_list:
+        prior = saved.get("curves", {}).get(str(amplitude), {})
+        curves[str(amplitude)] = {
+            "amplitude": amplitude,
+            "attack_video_path": str(attack_inputs[amplitude]["path"]),
+            "attack_psnr_db": prior.get("attack_psnr_db"),
+            "mean_attack_psnr_db": prior.get("mean_attack_psnr_db"),
+            "bitrates": dict(prior.get("bitrates", {})),
+        }
+
+    skipped: list[dict[str, Any]] = list(saved.get("skipped", []))
+    summary = {
+        "evaluation_mode": "frozen_oof",
+        "amplitudes": amp_list,
+        "bitrates_kbps": kbps_list,
+        "model_path": str(model_path),
+        "window_sec": float(window_sec),
+        "step_sec": float(step_sec),
+        "preset": str(preset),
+        "curves": curves,
+        "skipped": skipped,
+    }
+
+    # A temporary scratch root is used for both encoded files and default ROI
+    # caches. This keeps a failed Windows run from leaving locked MP4/NPZ files.
+    scratch_context = (
+        tempfile.TemporaryDirectory(prefix="cardiobreak_compression_", dir=None)
+        if not (keep_encoded and output_dir is not None)
+        else contextlib.nullcontext(str(Path(output_dir)))
+    )
+    # Import here to avoid the forensics_benchmark -> pulse_attacker import cycle.
+    from forensics_benchmark import reencode_h264_bitrate
+
+    with scratch_context as scratch_root:
+        scratch = Path(scratch_root)
+        scratch.mkdir(parents=True, exist_ok=True)
+        active_cache_dir = Path(cache_dir) if cache_dir is not None else scratch / "roi_cache"
+        if keep_encoded:
+            active_output_dir = Path(output_dir or scratch / "encoded")
+            active_output_dir.mkdir(parents=True, exist_ok=True)
+        else:
+            active_output_dir = scratch / "encoded"
+            active_output_dir.mkdir(parents=True, exist_ok=True)
+
+        for amplitude in amp_list:
+            amplitude_key = str(amplitude)
+            input_record = attack_inputs[amplitude]
+            attacked_path = Path(input_record["path"])
+            if not attacked_path.is_file():
+                for bitrate in kbps_list:
+                    skipped.append({
+                        "amplitude": amplitude,
+                        "bitrate_kbps": bitrate,
+                        "reason": f"Attacked FFV1 clip not found: {attacked_path}",
+                    })
+                continue
+
+            attack_psnr = _attack_psnr(input_record, attacked_path)
+            curves[amplitude_key]["attack_psnr_db"] = attack_psnr
+            curves[amplitude_key]["mean_attack_psnr_db"] = attack_psnr
+            per_record_fold = input_record.get("fold_model", resolved_fold_model)
+            if per_record_fold is None:
+                raise ValueError(f"No frozen fold model supplied for amplitude {amplitude:g}")
+            per_record_video_id = input_record.get("video_id", video_id)
+            per_record_coords = input_record.get("tracked_coords", tracked_coords)
+            raw_target_bpm = input_record.get("target_bpm", input_record.get("bpm", target_bpm))
+            try:
+                per_target_bpm = float(raw_target_bpm) if raw_target_bpm is not None else None
+            except (TypeError, ValueError):
+                per_target_bpm = None
+
+            for bitrate in kbps_list:
+                bitrate_key = str(bitrate)
+                if bitrate_key in curves[amplitude_key]["bitrates"]:
+                    continue
+                encoded_path = active_output_dir / (
+                    f"amplitude_{_format_amplitude(amplitude)}_{bitrate}k.mp4"
+                )
+                try:
+                    encode_info = reencode_h264_bitrate(
+                        attacked_path,
+                        encoded_path,
+                        bitrate_kbps=bitrate,
+                        max_seconds=max_seconds,
+                        target_height=target_height,
+                        preset=preset,
+                    )
+                    score_info = _score_attacked_video_oof(
+                        str(encoded_path),
+                        fold_model=per_record_fold,
+                        model_path=model_path,
+                        cache_dir=str(active_cache_dir),
+                        window_sec=window_sec,
+                        step_sec=step_sec,
+                        max_seconds=max_seconds,
+                        target_height=target_height,
+                        tracked_coords=per_record_coords,
+                    )
+                    duration_sec = _video_duration_seconds(encoded_path)
+                    file_bitrate = (
+                        float(encode_info["size_bytes"] * 8 / duration_sec / 1000.0)
+                        if duration_sec is not None and duration_sec > 0
+                        else None
+                    )
+                    compression_psnr = _video_pair_psnr(
+                        attacked_path, encoded_path, max_seconds=max_seconds
+                    )
+                    recovered_bpm = None
+                    pulse_error_bpm = None
+                    pulse_survives = None
+                    if per_target_bpm is not None and np.isfinite(per_target_bpm):
+                        recovered_bpm = _recover_compressed_pulse_bpm(
+                            encoded_path,
+                            model_path=model_path,
+                            cache_dir=active_cache_dir,
+                            max_seconds=max_seconds,
+                            target_height=target_height,
+                            tracked_coords=per_record_coords,
+                        )
+                        if recovered_bpm is not None:
+                            pulse_error_bpm = float(abs(recovered_bpm - per_target_bpm))
+                            pulse_survives = bool(pulse_error_bpm <= pulse_tolerance_bpm)
+                    record = {
+                        "amplitude": amplitude,
+                        "bitrate_kbps": bitrate,
+                        "target_bitrate_kbps": bitrate,
+                        "file_bitrate_kbps": file_bitrate,
+                        "encoded_size_bytes": int(encode_info["size_bytes"]),
+                        "encoded_duration_sec": duration_sec,
+                        "attack_psnr_db": attack_psnr,
+                        "mean_attack_psnr_db": attack_psnr,
+                        "compression_psnr_db": compression_psnr,
+                        # ``psnr_db`` is the compression PSNR; the attack PSNR
+                        # remains explicit so downstream plots cannot conflate them.
+                        "psnr_db": compression_psnr,
+                        "target_bpm": per_target_bpm,
+                        "recovered_bpm": recovered_bpm,
+                        "pulse_error_bpm": pulse_error_bpm,
+                        "pulse_survives": pulse_survives,
+                        "mean_prob": float(score_info["mean_prob"]),
+                        "pred_label": int(score_info["pred_label"]),
+                        "bypassed": bool(score_info["bypassed"]),
+                        "bypass_survives": bool(score_info["bypassed"]),
+                        "detector_survives": bool(score_info["bypassed"]),
+                        "h264_survives": bool(score_info["bypassed"]),
+                        "num_windows": int(score_info["num_windows"]),
+                        "video_id": per_record_video_id,
+                        "codec": "h264",
+                        "pixel_format": "yuv420p",
+                    }
+                    if keep_encoded:
+                        record["encoded_path"] = str(encoded_path)
+                    curves[amplitude_key]["bitrates"][bitrate_key] = record
+                except Exception as exc:
+                    skipped.append({
+                        "amplitude": amplitude,
+                        "bitrate_kbps": bitrate,
+                        "reason": str(exc),
+                    })
+                finally:
+                    if not keep_encoded:
+                        encoded_path.unlink(missing_ok=True)
+
+                summary["skipped"] = skipped
+                if result_file is not None:
+                    _atomic_write_json(result_file, summary)
+
+    # Add a flat row list for plotting/export consumers while keeping the
+    # amplitude-first structure convenient for the survival curve UI.
+    rows = []
+    for curve in curves.values():
+        rows.extend(curve["bitrates"].values())
+    summary["results"] = rows
+    summary["by_amplitude"] = curves
+    survival_curve: dict[str, dict[str, dict[str, Any]]] = {}
+    for amplitude_key, curve in curves.items():
+        by_bitrate: dict[str, dict[str, Any]] = {}
+        for bitrate_key, row in curve["bitrates"].items():
+            records = [row]
+            detector_values = [bool(item["detector_survives"]) for item in records]
+            pulse_values = [
+                bool(item["pulse_survives"])
+                for item in records
+                if item.get("pulse_survives") is not None
+            ]
+            by_bitrate[bitrate_key] = {
+                "amplitude": float(curve["amplitude"]),
+                "bitrate_kbps": int(row["bitrate_kbps"]),
+                "num_results": len(records),
+                "detector_survival_rate": float(np.mean(detector_values)) if detector_values else None,
+                "pulse_survival_rate": float(np.mean(pulse_values)) if pulse_values else None,
+                "mean_attack_psnr_db": float(np.mean([
+                    item["attack_psnr_db"] for item in records
+                    if item.get("attack_psnr_db") is not None
+                ])) if any(item.get("attack_psnr_db") is not None for item in records) else None,
+                "mean_compression_psnr_db": float(np.mean([
+                    item["compression_psnr_db"] for item in records
+                    if item.get("compression_psnr_db") is not None
+                ])) if any(item.get("compression_psnr_db") is not None for item in records) else None,
+                "mean_file_bitrate_kbps": float(np.mean([
+                    item["file_bitrate_kbps"] for item in records
+                    if item.get("file_bitrate_kbps") is not None
+                ])) if any(item.get("file_bitrate_kbps") is not None for item in records) else None,
+            }
+        survival_curve[amplitude_key] = by_bitrate
+    summary["survival_curve"] = survival_curve
+    if result_file is not None:
+        _atomic_write_json(result_file, summary)
+    return summary
+
+
 def _summarize_attack_results(
     variants: tuple[str, ...],
     per_clip_by_variant: dict[str, list[dict]],
@@ -988,6 +1564,7 @@ def _summarize_attack_results(
     amplitude: float,
     require_nonempty: bool = False,
     modulation_mode: ModulationMode = "additive",
+    baseline_signature: str | None = None,
 ) -> dict:
     """Assemble per-variant attack summary metrics."""
     variant_summaries = {}
@@ -1024,13 +1601,16 @@ def _summarize_attack_results(
             "skipped": skipped_by_variant[v],
         }
 
-    return {
+    summary = {
         "clean_video_roc_auc": clean_auc,
         "num_tp_fakes_targeted": num_targeted,
         "amplitude": float(amplitude),
         "modulation_mode": modulation_mode,
         "variants": variant_summaries,
     }
+    if baseline_signature is not None:
+        summary["baseline_signature"] = baseline_signature
+    return summary
 
 
 def _atomic_write_json(path: Path, payload: dict) -> None:
@@ -1068,6 +1648,7 @@ def run_pulse_attack(
     resume: bool = True,
     seed: int = 42,
     modulation_mode: ModulationMode = "additive",
+    ffpp_dataset_root: str | None = None,
 ) -> dict:
     """Inject synthetic pulses into true-positive fake videos across Variants A-D and quantify bypass."""
     validate_modulation_mode(modulation_mode)
@@ -1083,6 +1664,7 @@ def run_pulse_attack(
         n_splits=n_splits,
         target_height=target_height,
         seed=seed,
+        ffpp_dataset_root=ffpp_dataset_root,
     )
 
     if modulation_mode != "additive":
@@ -1146,6 +1728,7 @@ def _evaluate_pulse_attack(
     attacked_prob_maps = {v: {} for v in variants}
     done_by_variant = {v: set() for v in variants}
     target_ids = {target["video_id"] for target in tp_targets}
+    baseline_signature = detector_bundle.get("baseline_signature")
 
     if resume and res_file is not None and res_file.is_file():
         try:
@@ -1154,6 +1737,12 @@ def _evaluate_pulse_attack(
                 abs(float(saved.get("clean_video_roc_auc", -1.0)) - clean_auc) < 1e-6
                 and abs(float(saved.get("amplitude", -1.0)) - float(amplitude)) < 1e-6
                 and saved.get("modulation_mode", "additive") == modulation_mode
+                and (
+                    saved.get("baseline_signature") == baseline_signature
+                    or (saved.get("baseline_signature") is None and not any(
+                        meta.get("corpus") == "FF++" for meta in detector_bundle["video_meta"].values()
+                    ))
+                )
             ):
                 for v in variants:
                     v_data = saved.get("variants", {}).get(v, {})
@@ -1161,6 +1750,18 @@ def _evaluate_pulse_attack(
                         vid_id = clip_rec["video_id"]
                         if vid_id not in target_ids:
                             continue
+                        clip_num = next(i for i, target in enumerate(tp_targets, start=1) if target["video_id"] == vid_id)
+                        retain_video = not purge_after_eval or clip_num <= keep_sample_videos
+                        if retain_video:
+                            safe_stem = Path(vid_id.replace("/", "__")).stem
+                            retained_path = Path(clip_rec.get("attacked_video_path") or (
+                                out_dir / v / f"{safe_stem}_{v}.mkv"
+                            ))
+                            if not retained_path.is_file():
+                                # A metrics-only run can be resumed with retention
+                                # enabled to regenerate the files needed by defense.
+                                continue
+                            clip_rec = {**clip_rec, "attacked_video_path": str(retained_path.resolve())}
                         per_clip_by_variant[v].append(clip_rec)
                         attacked_prob_maps[v][vid_id] = float(clip_rec["attacked_prob"])
                         done_by_variant[v].add(vid_id)
@@ -1253,6 +1854,7 @@ def _evaluate_pulse_attack(
                         "mean_psnr_db": inj_results[v]["mean_psnr_db"],
                         "bpm": clip_bpm,
                         "modulation_mode": modulation_mode,
+                        "attacked_video_path": str(mkv_path.resolve()) if mkv_path.is_file() else None,
                     }
                 )
                 done_by_variant[v].add(vid)
@@ -1280,6 +1882,7 @@ def _evaluate_pulse_attack(
                     amplitude=amplitude,
                     require_nonempty=False,
                     modulation_mode=modulation_mode,
+                    baseline_signature=baseline_signature,
                 )
                 _atomic_write_json(res_file, partial)
 
@@ -1294,6 +1897,7 @@ def _evaluate_pulse_attack(
         amplitude=amplitude,
         require_nonempty=True,
         modulation_mode=modulation_mode,
+        baseline_signature=baseline_signature,
     )
     for v, vs in summary["variants"].items():
         print(
@@ -1330,6 +1934,7 @@ def benchmark_modulation_modes(
     target_height: int | None = 720,
     keep_sample_videos: int = 0,
     seed: int = 42,
+    ffpp_dataset_root: str | None = None,
 ) -> dict:
     """Compare both modes on paired clean TP fakes using the same frozen OOF models.
 
@@ -1344,6 +1949,7 @@ def benchmark_modulation_modes(
         max_pairs=detector_max_pairs, max_seconds=detector_max_seconds,
         window_sec=window_sec, step_sec=step_sec, n_splits=n_splits,
         target_height=target_height, seed=seed,
+        ffpp_dataset_root=ffpp_dataset_root,
     )
     result_file = Path(results_path) if results_path else None
     modes = ("additive", "multiplicative")

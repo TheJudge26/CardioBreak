@@ -1,0 +1,306 @@
+"""Tests for the separately versioned spoof-aware detector features and evaluation."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import json
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import cv2
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from deepfake_detector import DETECTOR_FEATURE_NAMES, extract_video_window_features
+from forensics_benchmark import generate_benchmark_plots
+from spoof_defense import (
+    SPOOF_DEFENSE_CACHE_VERSION,
+    SPOOF_DEFENSE_FEATURE_NAMES,
+    _control_cache_path,
+    _harmonic_log_ratio,
+    _hb_vector_residual,
+    create_perimeter_control_mask,
+    evaluate_spoof_aware_models,
+    extract_perimeter_rgb_signals,
+    extract_spoof_aware_video_features,
+    get_video_perimeter_rgb_signals,
+    run_spoof_aware_benchmark,
+)
+from tests.test_deepfake_detector import _synthesize_roi_pulse_video, build_mock_face_landmarks
+
+
+class TestSpoofAwareFeatures(unittest.TestCase):
+
+    def test_hemoglobin_vector_residual_distinguishes_injected_direction(self):
+        rng = np.random.default_rng(61)
+        amplitude = rng.normal(size=(600, 1))
+        vector = np.asarray([0.3, 1.0, 0.3])
+        aligned = amplitude * vector + rng.normal(scale=0.005, size=(600, 3))
+        dispersed = rng.normal(size=(600, 3))
+        self.assertLess(_hb_vector_residual(aligned), 0.001)
+        self.assertGreater(_hb_vector_residual(dispersed), 0.5)
+
+    def test_spoof_features_align_with_the_unchanged_51_feature_windows(self):
+        fps = 30.0
+        rois = _synthesize_roi_pulse_video(duration_sec=24.0, fs=fps, hr_bpm=72, seed=31)
+        t = np.arange(rois["num_frames"]) / fps
+        pulse = np.sin(2 * np.pi * 1.2 * t)
+        rng = np.random.default_rng(32)
+        perimeter = np.column_stack((
+            135 + 0.4 * pulse + rng.normal(0, 0.1, len(t)),
+            120 + 0.7 * pulse + rng.normal(0, 0.1, len(t)),
+            105 + 0.2 * pulse + rng.normal(0, 0.1, len(t)),
+        ))
+        baseline, auxiliary = extract_spoof_aware_video_features(
+            rois, perimeter, window_sec=10.0, step_sec=5.0
+        )
+        self.assertEqual(baseline.shape[1], len(DETECTOR_FEATURE_NAMES))
+        self.assertEqual(auxiliary.shape[1], len(SPOOF_DEFENSE_FEATURE_NAMES))
+        self.assertGreater(len(baseline), 0)
+        self.assertEqual(len(baseline), len(auxiliary))
+        self.assertTrue(np.all(np.isfinite(auxiliary)))
+        self.assertEqual(SPOOF_DEFENSE_CACHE_VERSION, 1)
+        c, p = extract_video_window_features(rois)
+        np.testing.assert_allclose(baseline, np.hstack((c, p)), rtol=0, atol=1e-12)
+        for bad_control, bad_fps in ((perimeter[:-1], fps), (perimeter, 20.0)):
+            with self.assertRaisesRegex(ValueError, "align frame|same frame rate"):
+                extract_spoof_aware_video_features(rois, bad_control, perimeter_fps=bad_fps)
+
+        # The control mask must exclude the filled face interior and neck.
+        landmarks = np.asarray([[point.x, point.y] for point in build_mock_face_landmarks()])
+        mask = create_perimeter_control_mask(landmarks, 320, 240)
+        self.assertGreater(np.count_nonzero(mask), 0)
+        self.assertFalse(mask[100, 160])
+        self.assertFalse(np.any(mask[200:, :]))
+
+    def test_perimeter_cache_is_independent_versioned_and_refreshes_old_entries(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            video, model = root / "clip.avi", root / "model.task"
+            video.write_bytes(b"video")
+            model.write_bytes(b"model")
+            cache_dir = root / "perimeter"
+            cache_dir.mkdir()
+            path = _control_cache_path(video, model, cache_dir, 20.0, 720)
+            trace = np.full((90, 3), 120.0)
+            np.savez(path, cache_version=1, video_size=video.stat().st_size,
+                     perimeter=trace, fps=30.0, num_frames=90)
+            with patch("spoof_defense.ensure_face_landmarker_model", return_value=model), patch(
+                "spoof_defense.extract_perimeter_rgb_signals"
+            ) as extracting:
+                cached = get_video_perimeter_rgb_signals(
+                    video, model, cache_dir=cache_dir, max_seconds=20.0
+                )
+            self.assertTrue(cached["from_cache"])
+            np.testing.assert_array_equal(cached["perimeter"], trace)
+            extracting.assert_not_called()
+
+            np.savez(path, cache_version=0, video_size=video.stat().st_size,
+                     perimeter=trace, fps=30.0, num_frames=90)
+            refreshed = {"perimeter": trace + 1, "fps": 30.0, "num_frames": 90}
+            with patch("spoof_defense.ensure_face_landmarker_model", return_value=model), patch(
+                "spoof_defense.extract_perimeter_rgb_signals", return_value=refreshed
+            ) as extracting:
+                result = get_video_perimeter_rgb_signals(
+                    video, model, cache_dir=cache_dir, max_seconds=20.0
+                )
+            extracting.assert_called_once()
+            self.assertFalse(result["from_cache"])
+            with np.load(path, allow_pickle=False) as saved:
+                self.assertEqual(int(saved["cache_version"].item()), SPOOF_DEFENSE_CACHE_VERSION)
+                self.assertFalse(np.array_equal(saved["perimeter"], trace))
+            self.assertFalse(path.with_name(path.stem + ".tmp.npz").exists())
+
+    def test_harmonic_feature_keeps_variant_d_second_harmonic_above_90_bpm(self):
+        fps = 30.0
+        t = np.arange(900) / fps
+        pulse = np.sin(2 * np.pi * 2.0 * t) + 0.25 * np.sin(2 * np.pi * 4.0 * t - 0.6)
+        rgb = np.array([150.0, 125.0, 110.0]) + pulse[:, None] * np.array([0.3, 1.0, 0.3])
+        ratio = _harmonic_log_ratio(
+            pulse / np.mean(rgb[:, 1]), fps
+        )
+        self.assertAlmostEqual(ratio, np.log10(0.25**2), delta=0.12)
+        rois = {name: rgb.copy() for name in ("forehead", "left_cheek", "right_cheek")}
+        rois.update(fps=fps, num_frames=len(t))
+        _, features = extract_spoof_aware_video_features(rois, np.full_like(rgb, 120.0))
+        self.assertGreater(len(features), 0)
+        index = SPOOF_DEFENSE_FEATURE_NAMES.index("harmonic_log_ratio_mean")
+        np.testing.assert_allclose(features[:, index], np.log10(0.25**2), atol=0.2)
+        self.assertTrue(np.all(np.isfinite(features)))
+        _, scaled_control = extract_spoof_aware_video_features(rois, rgb)
+        power_index = SPOOF_DEFENSE_FEATURE_NAMES.index("skin_perimeter_log_cardiac_power_ratio")
+        np.testing.assert_allclose(scaled_control[:, power_index], 0.0, atol=1e-9)
+
+    def test_extracts_geometric_control_from_real_video_and_closes_on_failure(self):
+        landmarks = build_mock_face_landmarks()
+        coords = np.asarray([[point.x, point.y] for point in landmarks])
+        mask = create_perimeter_control_mask(coords, 160, 120)
+        fake_mp = SimpleNamespace(Image=lambda image_format, data: data, ImageFormat=SimpleNamespace(SRGB=1))
+
+        class StaticLandmarker:
+            def __init__(self, fail=False):
+                self.fail = fail
+                self.calls = 0
+                self.closed = False
+
+            def detect_for_video(self, image, timestamp_ms):
+                self.calls += 1
+                if self.fail:
+                    raise RuntimeError("tracking failed")
+                return SimpleNamespace(face_landmarks=[landmarks] if self.calls != 2 else [])
+
+            def close(self):
+                self.closed = True
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            video = Path(tmpdir) / "perimeter.avi"
+            writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"FFV1"), 30., (160, 120))
+            self.assertTrue(writer.isOpened())
+            try:
+                for _ in range(3):
+                    frame = np.full((120, 160, 3), 180, dtype=np.uint8)
+                    frame[mask] = [30, 60, 90]  # BGR; decode must report RGB.
+                    writer.write(frame)
+            finally:
+                writer.release()
+            tracker = StaticLandmarker()
+            with patch.dict(sys.modules, {"mediapipe": fake_mp}), patch(
+                "spoof_defense.create_face_landmarker", return_value=tracker
+            ):
+                result = extract_perimeter_rgb_signals(video, "unused.task")
+            self.assertTrue(tracker.closed)
+            self.assertEqual(result["num_frames"], 3)
+            np.testing.assert_allclose(result["perimeter"][[0, 2]], [[90, 60, 30]] * 2)
+            self.assertTrue(np.all(np.isnan(result["perimeter"][1])))
+            tracker = StaticLandmarker(fail=True)
+            with patch.dict(sys.modules, {"mediapipe": fake_mp}), patch(
+                "spoof_defense.create_face_landmarker", return_value=tracker
+            ), self.assertRaisesRegex(RuntimeError, "tracking failed"):
+                extract_perimeter_rgb_signals(video, "unused.task")
+            self.assertTrue(tracker.closed)
+
+    def test_identity_disjoint_comparison_scores_clean_and_all_attack_variants(self):
+        rng = np.random.default_rng(63)
+        clean = {}
+        metadata = {}
+        fold_by_video = {}
+        attacks = {f"variant_{letter}": {} for letter in "abcd"}
+        for component in range(10):
+            real_id, fake_id = f"real_{component}", f"fake_{component}"
+            for vid, label in ((real_id, 0), (fake_id, 1)):
+                base = rng.normal(size=(3, len(DETECTOR_FEATURE_NAMES)))
+                base[:, :5] += label * 1.5
+                extra = rng.normal(size=(3, len(SPOOF_DEFENSE_FEATURE_NAMES)))
+                extra[:, :2] += label
+                clean[vid] = (base, extra)
+                metadata[vid] = {
+                    "label": label,
+                    "source_id": f"source_{component}" if label else fake_id,
+                    "target_id": fake_id,
+                }
+                fold_by_video[vid] = component % 5
+                if label:
+                    for letter, variant in zip("abcd", attacks):
+                        attacked_base = base + rng.normal(scale=0.05, size=base.shape)
+                        attacked_extra = extra.copy()
+                        attacked_extra[:, (ord(letter) - ord("a")) % len(SPOOF_DEFENSE_FEATURE_NAMES)] += 0.2
+                        attacks[variant][vid] = (attacked_base, attacked_extra)
+
+        result = evaluate_spoof_aware_models(
+            clean, metadata, attacks, n_splits=5, seed=42,
+            fold_by_video=fold_by_video,
+        )
+        self.assertEqual(result["evaluation_mode"], "frozen_identity_disjoint_oof")
+        self.assertEqual(result["num_clean_videos"], 20)
+        self.assertEqual(result["num_identity_components"], 10)
+        json.dumps(result, allow_nan=False)
+        self.assertIn("roc_auc", result["clean"]["baseline"])
+        self.assertEqual(set(result["attacked"]), set(attacks))
+        for curves in result["attacked"].values():
+            self.assertEqual(curves["baseline"]["num_attacked"], 10)
+            self.assertEqual(curves["spoof_aware"]["num_attacked"], 10)
+        leaking_folds = dict(fold_by_video)
+        leaking_folds["real_0"] = 1
+        with self.assertRaisesRegex(ValueError, "leaks a connected identity"):
+            evaluate_spoof_aware_models(
+                clean, metadata, attacks, n_splits=5, seed=42,
+                fold_by_video=leaking_folds,
+            )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            figure_paths = generate_benchmark_plots(
+                {"spoof_defense": result}, figures_dir=tmpdir
+            )
+            figure = Path(figure_paths["spoof_defense_roc"])
+            self.assertEqual(figure.name, "fig6_defense_roc.png")
+            self.assertGreater(figure.stat().st_size, 1000)
+
+    def test_runner_uses_same_cohort_and_reports_missing_attacks_and_bad_provenance(self):
+        rng = np.random.default_rng(147)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            meta, clean, features = {}, [], {}
+            for i in range(6):
+                for label in (0, 1):
+                    vid = f"{i}_{label}"
+                    meta[vid] = dict(video_id=vid, video_path=vid + ".mp4", label=label,
+                                     source_id=f"S{i}" if label else f"T{i}", target_id=f"T{i}", scene=str(i))
+                    clean.append(dict(video_id=vid, true_label=label, mean_prob=.8 if label else .2,
+                                      pred_label=label, is_true_positive_fake=bool(label)))
+                    base = rng.normal(0, .1, (2, 51)) + label
+                    features[vid + ".mp4"] = (base, rng.normal(0, .1, (2, 10)) + label)
+            bundle = dict(video_meta=meta, clean_video_predictions=clean,
+                          fold_models=[object()] * 3, video_to_fold={vid: int(vid.split("_")[0]) % 3 for vid in meta},
+                          baseline_signature="original-baseline")
+            retained = root / "variant_d.mkv"
+            retained.write_bytes(b"retained")
+            features[str(retained)] = features["0_1.mp4"]
+            payload = dict(baseline_signature="original-baseline", variants={
+                "variant_d": dict(clips=[
+                    dict(video_id="0_1", clean_prob=.8, attacked_video_path=str(retained)),
+                    dict(video_id="1_1", clean_prob=.8, attacked_video_path=None),
+                ])
+            })
+            attacks = root / "attacks.json"
+            attacks.write_text(json.dumps(payload))
+
+            def get_rois(path, *args, **kwargs):
+                return {"path": str(path)}
+
+            def extract(rois, perimeter, **kwargs):
+                # Simulate one missing real control window: its fake partner
+                # must also leave the evaluation cohort.
+                if rois["path"] == "5_0.mp4":
+                    return np.empty((0, 51)), np.empty((0, 10))
+                return features[rois["path"]]
+
+            options = dict(dataset_root="unused", results_path=root / "results.json", figures_dir=root / "figures",
+                           attack_results_path=attacks, n_splits=3)
+            with patch("pulse_attacker._fit_frozen_detector_folds", return_value=bundle), patch(
+                "spoof_defense.get_multi_roi_video_signals", side_effect=get_rois
+            ), patch("spoof_defense.get_video_perimeter_rgb_signals", return_value={"perimeter": None, "fps": 30.}), patch(
+                "spoof_defense.extract_spoof_aware_video_features", side_effect=extract
+            ):
+                result = run_spoof_aware_benchmark(**options)
+                self.assertEqual(result["num_clean_videos"], 10)
+                self.assertEqual(result["attacked_video_counts"], {"variant_d": 1})
+                self.assertEqual(result["pending_variants"], ["variant_a", "variant_b", "variant_c"])
+                self.assertTrue(any(row.get("video_id") == "1_1" and row["kind"] == "attack" for row in result["skipped"]))
+                self.assertTrue(any(row.get("video_id") == "5_1" for row in result["skipped"]))
+                self.assertTrue(Path(result["figure"]).is_file())
+                json.dumps(result, allow_nan=False)
+                self.assertEqual(json.loads((root / "results.json").read_text())["num_clean_videos"], 10)
+                payload["baseline_signature"] = "another-baseline"
+                attacks.write_text(json.dumps(payload))
+                with self.assertRaisesRegex(ValueError, "do not match"):
+                    run_spoof_aware_benchmark(**options)
+
+
+if __name__ == "__main__":
+    unittest.main()

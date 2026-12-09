@@ -35,11 +35,13 @@ from deepfake_detector import (
     compute_cross_roi_sync_features,
     compute_spectral_pivot_features,
     discover_dfd_dataset,
+    discover_multicorpus_dataset,
     extract_video_window_features,
     get_multi_roi_video_signals,
     export_detector_from_roi_cache,
     load_detector_weights,
     parse_video_identity_metadata,
+    roi_cache_dir_for_clip,
     run_deepfake_detector,
     save_detector_weights,
     save_multi_roi_cache,
@@ -170,6 +172,126 @@ class TestDfdDatasetParsingAndMatching(unittest.TestCase):
         self.assertEqual(fake["source_id"], "02")
         self.assertEqual(fake["scene"], "exit_phone_room")
         self.assertEqual(fake["clip_tag"], "YVGY8LOK")
+
+    def test_parses_ffpp_target_source_and_matches_same_corpus_original(self):
+        root = Path("/data/faceforensics_c23")
+        original = parse_video_identity_metadata(
+            root / "original_sequences" / "youtube" / "c23" / "videos" / "003.mp4",
+            dataset_root=root,
+        )
+        fake = parse_video_identity_metadata(
+            root / "manipulated_sequences" / "FaceSwap" / "c23" / "videos" / "003_017.mp4",
+            dataset_root=root,
+        )
+
+        self.assertEqual(original["corpus"], "FF++")
+        self.assertEqual(original["match_key"], "003")
+        self.assertEqual(original["scene"], "003")
+        self.assertEqual(fake["corpus"], "FF++")
+        self.assertEqual(fake["target_id"], "003")
+        self.assertEqual(fake["source_id"], "017")
+        self.assertEqual(fake["match_key"], "003")
+        self.assertEqual(fake["clip_tag"], "FaceSwap")
+
+    def test_multicorpus_loader_prefixes_ids_and_keeps_matching_isolated(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            dfd = root / "dfd_dataset"
+            ffpp = root / "faceforensics_c23"
+            dfd_original = dfd / "DFD_original sequences"
+            dfd_fake = dfd / "DFD_manipulated_sequences" / "DFD_manipulated_sequences"
+            ffpp_original = ffpp / "original_sequences" / "youtube" / "c23" / "videos"
+            ffpp_fake = ffpp / "manipulated_sequences" / "FaceSwap" / "c23" / "videos"
+            for folder in (dfd_original, dfd_fake, ffpp_original, ffpp_fake):
+                folder.mkdir(parents=True)
+            (dfd_original / "003__talking.mp4").write_bytes(b"d-real")
+            (dfd_fake / "003_017__talking__HASH.mp4").write_bytes(b"d-fake")
+            (ffpp_original / "003.mp4").write_bytes(b"f-real")
+            (ffpp_fake / "003_017.mp4").write_bytes(b"f-fake")
+            c40_original = ffpp_original.parent.parent / "c40" / "videos"
+            c40_original.mkdir(parents=True)
+            (c40_original / "003.mp4").write_bytes(b"low-quality-copy")
+            ubfc = dfd / "ubfc_rppg" / "subject1"
+            ubfc.mkdir(parents=True)
+            (ubfc / "vid.avi").write_bytes(b"heart-rate-only")
+
+            clips = discover_multicorpus_dataset(dfd, ffpp)
+            self.assertEqual(len(clips), 4)
+            self.assertEqual({clip["corpus"] for clip in clips}, {"DFD", "FF++"})
+            self.assertEqual(
+                {clip["target_id"] for clip in clips}, {"dfd_003", "ffpp_003"}
+            )
+            self.assertEqual(
+                {clip["source_id"] for clip in clips},
+                {"dfd_003", "dfd_017", "ffpp_003", "ffpp_017"},
+            )
+            selected, stats = build_matched_dfd_pairs(clips, max_pairs=2, n_splits=2, seed=3)
+            self.assertEqual(stats["num_pairs"], 2)
+            self.assertEqual({clip["corpus"] for clip in selected}, {"DFD", "FF++"})
+            self.assertEqual(stats["selected_components"], 2)
+            for real, fake in zip(selected[::2], selected[1::2]):
+                self.assertEqual((real["label"], fake["label"]), (0, 1))
+                self.assertEqual(real["corpus"], fake["corpus"])
+                self.assertEqual(real["match_key"], fake["match_key"])
+                self.assertEqual(real["scene"], fake["scene"])
+                self.assertTrue(real["video_id"].startswith(("dfd/", "ffpp/")))
+            for train, test in split_by_connected_identities(selected, n_splits=2):
+                train_ids = {selected[i][key] for i in train for key in ("source_id", "target_id")}
+                test_ids = {selected[i][key] for i in test for key in ("source_id", "target_id")}
+                self.assertFalse(train_ids & test_ids)
+            dfd_clip = next(clip for clip in selected if clip["corpus"] == "DFD")
+            ffpp_clip = next(clip for clip in selected if clip["corpus"] == "FF++" and clip["label"] == 1)
+            self.assertEqual(roi_cache_dir_for_clip(root / "cache", dfd_clip), root / "cache")
+            self.assertEqual(roi_cache_dir_for_clip(root / "cache", ffpp_clip), root / "cache" / "ffpp" / "faceswap")
+
+    def test_matching_cannot_substitute_a_real_from_another_corpus(self):
+        # These records deliberately collide on every matching field except
+        # corpus; identity namespacing alone must not be the matching control.
+        real = dict(video_id="real", label=0, source_id="003", target_id="003", scene="003", corpus="DFD")
+        fake = dict(video_id="fake", label=1, source_id="017", target_id="003", scene="003", corpus="FF++")
+        with self.assertRaisesRegex(RuntimeError, "No matched"):
+            build_matched_dfd_pairs([real, fake], n_splits=2)
+
+    def test_requested_corpus_requires_its_own_matched_c23_clips(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            paths = (
+                "DFD_original sequences/003__talking.mp4",
+                "DFD_manipulated_sequences/003_017__talking__TAG.mp4",
+                "original_sequences/youtube/c40/videos/003.mp4",
+                "manipulated_sequences/FaceSwap/c40/videos/003_017.mp4",
+            )
+            for name in paths:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"clip")
+            # A common root can contain both corpora, but c40 cannot satisfy
+            # an explicitly requested FF++ c23 evaluation.
+            with self.assertRaisesRegex(RuntimeError, r"No matched FF\+\+ c23"):
+                discover_multicorpus_dataset(root, root)
+            original = root / "original_sequences/youtube/c23/videos/003.mp4"
+            fake = root / "manipulated_sequences/FaceSwap/c23/videos/004_017.mp4"
+            for path in (original, fake):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"clip")
+            with self.assertRaisesRegex(RuntimeError, r"No matched FF\+\+ c23"):
+                discover_multicorpus_dataset(root, root)
+            fake.with_name("003_017.mp4").write_bytes(b"matched")
+            clips = discover_multicorpus_dataset(root, root)
+            self.assertEqual({clip["corpus"] for clip in clips}, {"DFD", "FF++"})
+            self.assertEqual(len({clip["video_id"] for clip in clips}), len(clips))
+            self.assertTrue(all("c40" not in clip["video_id"] for clip in clips))
+
+    def test_dataset_parent_name_does_not_change_labels_and_missing_roots_fail(self):
+        root = Path("/fake-workspace/faceforensics_c23")
+        original = parse_video_identity_metadata(root / "original_sequences/youtube/c23/videos/003.mp4", root)
+        self.assertEqual(original["label"], 0)
+        self.assertIsNone(parse_video_identity_metadata(root / "ubfc_rppg/subject1/vid.avi", root))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with self.assertRaises(FileNotFoundError):
+                discover_multicorpus_dataset(Path(tmpdir) / "missing")
+        with self.assertRaises(ValueError):
+            discover_multicorpus_dataset()
 
     def test_dense_dfd_graph_partitions_into_disjoint_folds(self):
         with tempfile.TemporaryDirectory() as tmpdir:
