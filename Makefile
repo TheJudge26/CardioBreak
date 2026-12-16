@@ -83,7 +83,7 @@ help:
 	@echo "                   Optional: UI_ARGS='--no-browser --port 8001'"
 	@echo "                   Act 4 Codec: Fast JPEG Sim or Real H.264 yuv420p (uploads)"
 	@echo "                   Act 3 Variants A/B/C/D; Additive (default) or Relative modulation"
-	@echo "  make webcam      Start live webcam heart-rate monitor (POS/CHROM + Open button)"
+	@echo "  make webcam      Start live webcam heart-rate monitor (POS/CHROM/Green + Open button)"
 	@echo "  make demo        Stream available attacked deepfake samples with Prev/Next buttons"
 	@echo "  make compare     Switch between 1 original deepfake and its fake-pulse copy"
 	@echo "  make results     Print saved M1-M4 experiment metrics from Google Drive JSONs"

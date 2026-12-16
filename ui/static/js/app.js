@@ -803,7 +803,7 @@ async function onPairChange(event) {
 }
 
 async function setMethod(method) {
-  if (method !== "pos" && method !== "chrom") return;
+  if (method !== "pos" && method !== "chrom" && method !== "green") return;
   state.method = method;
   updateMethodButtons();
   try {
@@ -1001,6 +1001,10 @@ function renderServerState(server) {
   if (server.pulse_window_sec != null) {
     state.pulseWindowSec = Math.round(Number(server.pulse_window_sec));
   }
+  if (["pos", "chrom", "green"].includes(server.method) && server.method !== state.method) {
+    state.method = server.method;
+    updateMethodButtons();
+  }
 
   if (previous && previous.mode !== server.mode) {
     resetDetection();
@@ -1086,7 +1090,8 @@ function onKeyDown(event) {
     toggleCamera();
   } else if (event.key.toLowerCase() === "m") {
     event.preventDefault();
-    setMethod(state.method === "pos" ? "chrom" : "pos");
+    const cycle = ["pos", "chrom", "green"];
+    setMethod(cycle[(cycle.indexOf(state.method) + 1) % cycle.length]);
   } else if (event.key.toLowerCase() === "f") {
     event.preventDefault();
     toggleFullscreen();

@@ -14,7 +14,7 @@ CardioBreak investigates whether biological "heartbeat" signals hidden in facial
 2. **Detect Deepfakes (`deepfake_detector.py`):** Checks whether a face shares a genuine, spatially consistent pulse across 3 skin regions (`forehead`, `left_cheek`, `right_cheek`) using `51` features (`Welch coherence`, `PLV / cross-correlation`, and multi-band spectral ratios, entropy, and `PAPR`), evaluated with leak-free dual-identity connected-component cross-validation.
 3. **Spoof the Detector (`pulse_attacker.py`):** Takes deepfakes caught by Step 2 and injects a fake heartbeat across a feathered skin mask (excluding eyes, eyebrows, and mouth) using 8-bit TPDF dithering and lossless `FFV1` (`.mkv`) output across four tiers (`Variant A` sine, `Variant B` HRV drift, `Variant C` per-patch jitter, `Variant D` arterial harmonic notch). Published A–C measurements use `amplitude = 0.8` with `Mean PSNR = 54.35 dB`; the Step 4.2 real-data run also measures D.
 4. **Stress-Test Limits (`forensics_benchmark.py`):** Evaluates a corneal specular reflection feasibility study, an H.264 compression sweep (`4000 → 250 kbps`), a `10s` vs. `30s` window sweep, `1,000`-iteration subject/component bootstrap confidence intervals, and exports publication PNG figures.
-5. **Live Demo & Visual Comparison (`webcam_demo.py`):** Interactive real-time viewer (`POS` / `CHROM` BPM, spectral `SNR`, face outline, pulse wave sparkline) supporting live webcam input, video files, and folder playlists with clickable UI controls. Note: `webcam_demo.py` extracts **heart rate (`BPM`)**, whereas real-vs-fake classification is performed by `deepfake_detector.py`.
+5. **Live Demo & Visual Comparison (`webcam_demo.py`):** Interactive real-time viewer (`POS` / `CHROM` / `Green` BPM, spectral `SNR`, face outline, pulse wave sparkline) supporting live webcam input, video files, and folder playlists with clickable UI controls. Note: `webcam_demo.py` extracts **heart rate (`BPM`)**, whereas real-vs-fake classification is performed by `deepfake_detector.py`.
 6. **Live Forensic Lab (`ui/`):** Browser console for pulse tracking, multi-ROI proxy detection, pulse injection, and compression stress, with prepared demo clips, local video uploads, benchmark charts, and session scorecards.
 
 ---
@@ -207,7 +207,7 @@ metrics. Cache schemas and the exported 51-feature presentation model are preser
 
 The local web console (`make ui`) walks through all four research stages interactively in your browser:
 
-- **Act 1 — Pulse:** Real-time `POS` / `CHROM` heart-rate (`BPM`), rolling waveform, `42–180 BPM` FFT spectrum, and forehead/cheek ROI tracking across `6s`, `10s`, and `15s` windows.
+- **Act 1 — Pulse:** Real-time `POS` / `CHROM` / `Green` heart-rate (`BPM`), rolling waveform, `42–180 BPM` FFT spectrum, and forehead/cheek ROI tracking across `6s`, `10s`, and `15s` windows.
 - **Act 2 — Detect:** Select **Proxy · webcam** (default, `0.50` decision threshold) or **Trained DFD · 51 features** (`0.65` UI threshold) using the **Scoring engine** selector. Both show the active model and gate. Supports the **Simulate deepfake** toggle and prepared DFD real/fake clip inspection; trained mode recomputes scores from the current ROI window.
 - **Act 3 — Break (Attack):** Real-time synthetic pulse injection (`Variant A` sine, `Variant B` HRV drift, `Variant C` per-patch jitter, `Variant D` arterial harmonic notch; `60–140 BPM` target slider; adjustable amplitude) over a feathered skin matte (`TPDF`-dithered). Select **Additive** (default) or brightness-scaled **Relative** modulation, with **Split**, **Delta $\times$25** heatmap, and **8$\times$** display-boost views plus live PSNR. The selected scoring engine evaluates both the original and injected sides, including prepared comparison clips in trained mode.
 - **Act 4 — Stress & Benchmarks:** Compression presets (`4M` clean reference $\to$ `250k`) and window (`6s` / `10s` / `15s`) stress view alongside interactive `M1–M4` benchmark charts, saved PNG figure viewer, and live session scorecard (`Export JSON`). Select **Fast JPEG Sim** for camera or uploaded video, or **Real H.264 yuv420p** for an uploaded clip.
@@ -337,7 +337,7 @@ Fresh SVM runs can produce different probabilities and metrics from the former l
 ### Interactive Viewer Controls (`webcam_demo.py`)
 Inside the viewer window, you can use either mouse clicks or keyboard shortcuts:
 - **`< Prev` / `Next >`** (`p` / `n`, `Backspace` / `Space`): Switch between videos in a folder or playlist.
-- **`Mode: POS` / `CHROM`** (`m`): Toggle pulse extraction algorithms live.
+- **`Mode: POS` / `CHROM` / `Green`** (`m`): Cycle pulse extraction algorithms live (Green is the raw green-channel baseline).
 - **`Open`** (`o`): Open a file dialog to pick any local or Google Drive video clip.
 - **Quit** (`q`, `ESC`, or window `[X]` button): Exit cleanly.
 
@@ -457,7 +457,7 @@ Run `make help` anytime to see every shortcut defined in [Makefile](Makefile):
 | `make help` | Show available commands in terminal | Default goal |
 | `make prepare` | Prepare clip pairs, PNG figures, metrics manifest & available DFD JSON weights | `DRIVE_DATA="G:/My Drive/CardioBreak_Data"` |
 | `make ui` | Launch local real-time laptop-camera web UI (`http://localhost:8000`) | Browser `getUserMedia` + WebSocket; `UI_ARGS="--no-browser --port 8001"` overrides CLI options |
-| `make webcam` | Live webcam BPM monitor | `METHOD=pos` (`chrom`), `WINDOW=10` |
+| `make webcam` | Live webcam BPM monitor | `METHOD=pos` (`chrom`, `green`), `WINDOW=10` |
 | `make demo` | Stream available attacked deepfake samples (Variants A-D when prepared) | `DRIVE_DATA="G:/My Drive/CardioBreak_Data"` |
 | `make compare` | Side-by-side playlist: original fake vs. injected fake | Toggle via `Next >` (`n`) |
 | `make results` | Print saved Step 1–4 summary metrics in terminal | Reads `$(DRIVE_DATA)/cache/*.json` |

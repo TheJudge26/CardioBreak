@@ -4,9 +4,9 @@ Implements:
 - Monotonic webcam or multi-video/folder playlist capture with MediaPipe Face Landmarker
 - Forehead + cheek skin ROI RGB extraction using rppg_core primitives
 - Uniform timestamp resampling (handles variable USB webcam FPS cleanly)
-- Real-time sliding-window POS / CHROM pulse extraction + 0.5s FFT BPM readout
+- Real-time sliding-window POS / CHROM / Green pulse extraction + 0.5s FFT BPM readout
 - Interactive HUD overlay with ROI contours, BPM/SNR readout, pulse sparkline,
-  and clickable [< Prev], [Next >], [POS/CHROM], and [Open] controls
+  and clickable [< Prev], [Next >], [POS/CHROM/Green], and [Open] controls
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from rppg_core import (
     create_face_landmarker,
     estimate_bpm_fft,
     extract_chrom,
+    extract_green,
     extract_pos,
     face_oval_indices,
     smooth_landmark_coordinates,
@@ -49,8 +50,8 @@ class RealtimeRPPGTracker:
             raise ValueError(f"window_sec must be >= 6.0s (got {window_sec})")
         if not (4.0 <= min_seconds <= window_sec):
             raise ValueError(f"min_seconds must lie in [4.0, {window_sec}] (got {min_seconds})")
-        if method.lower() not in ("pos", "chrom"):
-            raise ValueError(f"Unsupported rPPG method: {method} (expected 'pos' or 'chrom')")
+        if method.lower() not in ("pos", "chrom", "green"):
+            raise ValueError(f"Unsupported rPPG method: {method} (expected 'pos', 'chrom', or 'green')")
 
         self.window_sec = float(window_sec)
         self.min_seconds = float(min_seconds)
@@ -148,8 +149,10 @@ class RealtimeRPPGTracker:
 
             if self.method == "pos":
                 pulse = extract_pos(uniform_rgb, fs=self.target_fs)
-            else:
+            elif self.method == "chrom":
                 pulse = extract_chrom(uniform_rgb, fs=self.target_fs)
+            else:
+                pulse = extract_green(uniform_rgb, fs=self.target_fs)
 
             bpm = float(estimate_bpm_fft(pulse, fs=self.target_fs))
             self.raw_bpm = bpm
@@ -532,7 +535,7 @@ def run_webcam_demo(
             elif action == "prev" and len(playlist) > 1:
                 _switch_to_index(playlist_idx - 1)
             elif action == "method":
-                active_method = "chrom" if active_method == "pos" else "pos"
+                active_method = {"pos": "chrom", "chrom": "green", "green": "pos"}.get(active_method, "pos")
                 tracker = RealtimeRPPGTracker(window_sec=window_sec, method=active_method)
             elif action == "open":
                 init_dir = str(playlist[playlist_idx].parent) if playlist else None
@@ -566,7 +569,7 @@ def _parse_args() -> argparse.Namespace:
         help="Optional video file(s) or folder to stream as a playlist",
     )
     parser.add_argument("--model", type=str, default="models/face_landmarker.task", help="MediaPipe task model path")
-    parser.add_argument("--method", choices=["pos", "chrom"], default="pos", help="rPPG algorithm (pos or chrom)")
+    parser.add_argument("--method", choices=["pos", "chrom", "green"], default="pos", help="rPPG algorithm (pos, chrom or green)")
     parser.add_argument("--window", type=float, default=10.0, help="Sliding window seconds (default: 10.0)")
     parser.add_argument("--loop", action="store_true", help="Loop single video playback instead of exiting at EOF")
     return parser.parse_args()

@@ -718,6 +718,24 @@ class TestRealtimeDemoTracker(unittest.TestCase):
         self.assertEqual(rendered.shape, frame.shape)
         self.assertGreater(int(rendered.sum()), 0)
 
+    def test_tracker_supports_green_method(self):
+        tracker = RealtimeRPPGTracker(
+            window_sec=10.0, min_seconds=6.0, update_interval_sec=0.5, target_fs=30.0, method="green"
+        )
+        self.assertEqual(tracker.method, "green")
+        state = None
+        for idx in range(300):
+            t = idx / 30.0
+            pulse = np.sin(2.0 * np.pi * (72.0 / 60.0) * t)
+            rgb = np.array([150.0 + 0.6 * pulse, 130.0 + 1.0 * pulse, 110.0 + 0.4 * pulse])
+            state = tracker.update(t, rgb)
+
+        self.assertIsNotNone(state)
+        self.assertEqual(state["status"], "ready")
+        self.assertLess(abs(state["bpm"] - 72.0), 5.0)
+        with self.assertRaises(ValueError):
+            RealtimeRPPGTracker(method="blue")
+
     def test_run_webcam_demo_plays_video_file_cleanly(self):
         landmarks_frame = _landmarks_with_eyes_and_irises()
 

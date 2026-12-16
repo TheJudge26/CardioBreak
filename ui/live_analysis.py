@@ -39,7 +39,7 @@ from pulse_attacker import (
     validate_modulation_mode,
     variant_d_sample,
 )
-from rppg_core import estimate_bpm_fft, extract_chrom, extract_pos, face_oval_indices
+from rppg_core import estimate_bpm_fft, extract_chrom, extract_green, extract_pos, face_oval_indices
 from webcam_demo import RealtimeRPPGTracker
 
 
@@ -139,11 +139,12 @@ class LiveRPPGTracker(RealtimeRPPGTracker):
                 np.interp(t_uniform, t_arr, rgb_mat[:, c]) for c in range(3)
             ])
             try:
-                full_pulse = (
-                    extract_pos(uniform_rgb, fs=self.target_fs)
-                    if self.method == "pos"
-                    else extract_chrom(uniform_rgb, fs=self.target_fs)
-                )
+                if self.method == "pos":
+                    full_pulse = extract_pos(uniform_rgb, fs=self.target_fs)
+                elif self.method == "chrom":
+                    full_pulse = extract_chrom(uniform_rgb, fs=self.target_fs)
+                else:
+                    full_pulse = extract_green(uniform_rgb, fs=self.target_fs)
                 self.last_spectrum = compute_cardiac_spectrum(full_pulse, fs=self.target_fs)
             except ValueError:
                 pass

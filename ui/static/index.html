@@ -371,8 +371,9 @@
               <select id="camera-select"></select>
             </label>
             <div class="segmented" role="group" aria-label="rPPG method">
-              <button class="segment is-active" data-method="pos" type="button">POS</button>
-              <button class="segment" data-method="chrom" type="button">CHROM</button>
+              <button class="segment is-active" data-method="pos" type="button" title="POS: plane-orthogonal-to-skin (best heart-rate accuracy)">POS</button>
+              <button class="segment" data-method="chrom" type="button" title="CHROM: chrominance-based colour differences">CHROM</button>
+              <button class="segment" data-method="green" type="button" title="Green: raw green-channel baseline (least robust to lighting and motion)">Green</button>
             </div>
             <div class="segmented" id="pulse-window-group" role="group" aria-label="Live pulse analysis window">
               <button class="segment" data-pulse-window="6" type="button" title="6 s rolling pulse window (fastest motion recovery)">6s</button>

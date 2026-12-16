@@ -922,8 +922,8 @@ class PreviewWorker:
 
     def set_method(self, method: str) -> dict[str, Any]:
         method = method.lower()
-        if method not in ("pos", "chrom"):
-            raise ValueError("method must be 'pos' or 'chrom'")
+        if method not in ("pos", "chrom", "green"):
+            raise ValueError("method must be 'pos', 'chrom', or 'green'")
         with self._analysis_lock:
             with self._lock:
                 self._pending_method = method

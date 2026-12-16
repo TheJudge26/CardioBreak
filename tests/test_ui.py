@@ -2260,6 +2260,8 @@ console.log(JSON.stringify({ act1Status, initSigStatus, uploadSigStatus, cardCou
                     self.assertEqual(act_json["state"]["active_act"], act_num)
 
                 self.assertEqual(client.post("/api/method", json={"method": "chrom"}).json()["method"], "chrom")
+                self.assertEqual(client.post("/api/method", json={"method": "green"}).json()["method"], "green")
+                self.assertEqual(client.post("/api/method", json={"method": "chrom"}).json()["method"], "chrom")
                 self.assertEqual(client.post("/api/pulse-window", json={"window_sec": 6}).json()["pulse_window_sec"], 6.0)
 
                 det_resp = client.post("/api/detector-config", json={"simulate_deepfake": True})

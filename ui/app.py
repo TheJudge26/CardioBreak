@@ -39,7 +39,7 @@ class SourceRequest(BaseModel):
 
 
 class MethodRequest(BaseModel):
-    method: Literal["pos", "chrom"]
+    method: Literal["pos", "chrom", "green"]
 
 
 class PauseRequest(BaseModel):

@@ -1115,6 +1115,7 @@ svg { display: block; }
 
 .control-set { display: none; width: 100%; align-items: center; gap: 9px; min-width: 0; }
 .control-set.is-active { display: flex; }
+.control-set[data-controls="1"] { flex-wrap: wrap; }
 
 .primary-button, .secondary-button, .icon-text-button, .text-button {
   height: 42px;
