@@ -128,3 +128,6 @@ logs/
 # Local UI demo asset packs & Windows ADS metadata
 demo_assets/
 *:Zone.Identifier
+
+# Local presentation folder (not tracked)
+presentation/
