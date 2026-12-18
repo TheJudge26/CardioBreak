@@ -398,7 +398,7 @@ On a fresh clone, `make ui`, `make webcam`, `make demo`, `make compare`, `make f
 
 - `models/dfd_detector.json` is the portable trained 51-feature DFD classifier.
 - `models/face_landmarker.task` is the bundled MediaPipe Face Landmarker (also auto-downloaded by the code if missing).
-- `samples/` contains four matched real/fake DFD pairs and four attacked Variant A–D preview clips (see Section 8.8 and [`samples/README.md`](samples/README.md)).
+- `samples/` contains ten matched real/fake DFD pairs and four attacked Variant A-D preview clips (see Section 8.8 and [`samples/README.md`](samples/README.md)).
 - `docs/figures/` contains the six published PNG figures; `docs/results/` contains the audited result JSONs; `presentation/` contains the walkthrough deck.
 
 The standalone **OpenCV viewer** controls are:
@@ -616,7 +616,7 @@ Run `make help` to list shortcuts. Dataset-dependent targets require a dataset u
 
 ### 8.8 Sample Clips, Presentation & Tracked Artifacts
 
-- `samples/`: 12 clips (~39 MB) — 4 real/fake DFD pairs (`01_kitchen_still`, `02_secret_conversation`, `03_talking_against_wall`, `04_kitchen_still`) plus 4 attacked previews (`variant_a..d.mp4`) of pair 01. See [`samples/README.md`](samples/README.md) for the original DFD filenames, durations and attribution. Only the attacked previews are H.264 viewing copies of the 15 s injection window; the research attack uses lossless FFV1 clips (~261 MB each, too large for Git), so preview MP4s must not be used to reproduce reported attack numbers.
+- `samples/`: 24 clips (~126 MB) — 10 real/fake DFD pairs (`01_kitchen_still`, `02_secret_conversation`, `03_talking_against_wall`, `04_kitchen_still`, `05_outside_talking_still_laughing`, `06_podium_speech_happy`, `07_hugging_happy`, `08_secret_conversation`, `09_talking_against_wall`, `10_meeting_serious`) plus 4 attacked previews (`variant_a..d.mp4`) of pair 01. In DFD filenames `<target>_<source>__<scene>__<tag>.mp4`, the matching real is `<target>__<scene>.mp4` (first number); all pairs are verified with the project's DFD parser. See [`samples/README.md`](samples/README.md) for the original DFD filenames, durations and attribution. Only the attacked previews are H.264 viewing copies of the 15 s injection window; the research attack uses lossless FFV1 clips (~261 MB each, too large for Git), so preview MP4s must not be used to reproduce reported attack numbers.
 - `presentation/`: walkthrough deck `CardioBreak_Walkthrough.pptx` and its exported `CardioBreak_Walkthrough.pdf` (38 slides; title slide contains no team names or supervisors), plus the figure PNG used by the deck.
 - Tracked on purpose despite generic ignore rules: `samples/**/*.mp4`, `models/face_landmarker.task`, and `presentation/`. Ignored local/working artifacts: `cache/`, `figures/`, `demo_assets/`, `data/step42/`, `data/injected_samples/step42/`, `.venv/`.
 - The repository is self-contained for local demos and tests without the dataset. Deleting a local or Drive dataset copy does not affect any tracked file or fresh-clone workflow.

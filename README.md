@@ -64,12 +64,12 @@ The web console and viewer work on a fresh clone: the trained 51-feature model (
 
 ## Included sample clips
 
-`samples/` contains **12 small clips (~39 MB)**:
+`samples/` contains **24 small clips (~126 MB)**:
 
 | Folder | Contents |
 |---|---|
-| `samples/real/` | 4 real DFD clips |
-| `samples/fake/` | Their 4 matching deepfakes (same filename prefix, e.g. `01_kitchen_still_real.mp4` ↔ `01_kitchen_still_fake.mp4`) |
+| `samples/real/` | 10 real DFD clips across different scenes |
+| `samples/fake/` | Their 10 matching deepfakes (same filename prefix, e.g. `01_kitchen_still_real.mp4` ↔ `01_kitchen_still_fake.mp4`) |
 | `samples/attacked/` | 4 attacked preview clips (`variant_a` … `variant_d`) of the `01` fake |
 
 See [`samples/README.md`](samples/README.md) for the full table, usage examples and source attribution. These previews are for demos; the full attack experiments use lossless FFV1 clips, which are too large for Git.
@@ -111,7 +111,7 @@ CardioBreak/
 ├── ui/                     # Live Forensic Lab web console (FastAPI + browser UI)
 ├── scripts/                # result printer and experiment-run helpers
 ├── models/                 # dfd_detector.json + face_landmarker.task (both included)
-├── samples/                # 12 demo clips included in Git (see samples/README.md)
+├── samples/                # 24 demo clips included in Git (see samples/README.md)
 ├── presentation/           # Walkthrough deck (PPTX + PDF)
 ├── docs/
 │   ├── figures/            # 6 published PNG figures
