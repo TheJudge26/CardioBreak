@@ -37,7 +37,7 @@ CardioBreak/
 │   ├── figures/             # Published PNG figures embedded in REPORT.md
 │   └── UPGRADE_ROADMAP.md   # Phase 1–4 implementation status and remaining research runs
 ├── demo_assets/             # Generated local presenter pack (`make prepare`, ignored by Git)
-├── samples/                 # Small demo clips included in the repo (real/fake pair + Variants A-D previews)
+├── samples/                 # Small demo clips included in the repo (4 real/fake pairs + Variants A-D previews)
 ├── models/
 │   ├── face_landmarker.task
 │   └── dfd_detector.json    # Portable trained 51-feature DFD classifier
@@ -77,7 +77,7 @@ pip install -r requirements.txt
 
 ### 2. Run Locally (Included Samples, No Dataset Needed)
 
-The repo ships a small `samples/` folder (about 17 MB) with a matched real/fake DFD pair and four attacked preview clips (Variants A–D). See [`samples/README.md`](samples/README.md) for the file list and source attribution.
+The repo ships a small `samples/` folder (about 39 MB) with four matched real/fake DFD pairs from different scenes plus four attacked preview clips (Variants A–D). See [`samples/README.md`](samples/README.md) for the file list and source attribution.
 
 ```powershell
 # Local real-time Live Forensic Lab web console (http://localhost:8000)
