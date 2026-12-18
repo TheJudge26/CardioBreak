@@ -73,9 +73,9 @@ Uncached single-trace extraction refreshes the MediaPipe landmarker every `500` 
 
 When pure `0.7–14.0 Hz` Welch coherence alone scored `0.5516`, executing the **Pivot Rule** (adding 12 Hilbert Phase-Locking Value & cross-correlation features + 21 multi-band `0.7–1.5`, `1.5–3.0`, `3.0–6.0`, `6.0–14.0 Hz` log-PSD ratios, spectral entropy, and cardiac PAPR) pushed 5-fold Video ROC-AUC to **`0.6685`**, yielding **`36` true-positive fake clips** for Milestone 3 red-teaming.
 
-The portable console model ([models/dfd_detector.json](models/dfd_detector.json)) exports the ordered 51 features, scaler statistics, and logistic coefficients as JSON. Revalidation from the shared Drive's v2 ROI caches yields `122` usable clips and `348` windows across `5` connected identity components, reproducing ROC-AUC `0.6685483871`. After that validation, a final presentation model is fitted on all selected windows. Predictions from this final fit on its own DFD clips are training-set predictions; Table 2 and the published M2/M3 metrics retain their out-of-fold methodology.
+The portable console model ([models/dfd_detector.json](models/dfd_detector.json)) exports the ordered 51 features, scaler statistics, and logistic coefficients as JSON. Revalidation from the staged dataset's v2 ROI caches yields `122` usable clips and `348` windows across `5` connected identity components, reproducing ROC-AUC `0.6685483871`. After that validation, a final presentation model is fitted on all selected windows. Predictions from this final fit on its own DFD clips are training-set predictions; Table 2 and the published M2/M3 metrics retain their out-of-fold methodology.
 
-**Step 4.1 implementation:** The detector, frozen attack-fold builder, corneal/window sweeps, and benchmark runner accept an optional FF++ c23 root alongside DFD. FF++ target/source sequence IDs are matched only to the target's original FF++ video; DFD remains matched by target and scene. Corpus-prefixed IDs (`dfd_<id>`, `ffpp_<id>`) precede `split_by_connected_identities`. Combined benchmarks require 20 usable components by default, report actual cohort/corpus counts, isolate cached results by detector baseline, and reject saved attacks from different folds. A requested corpus must contain its own same-corpus matched clips; combined detector and window-sweep runs drop both pair members when either member fails feature extraction. FF++ IDs identify sequences; verifying repeated people across sequences would require person-identity metadata. The shared Drive contains DFD/UBFC and injected samples, but no FF++ c23 corpus, so real combined-cohort results and revised CIs remain **pending**.
+**Step 4.1 implementation:** The detector, frozen attack-fold builder, corneal/window sweeps, and benchmark runner accept an optional FF++ c23 root alongside DFD. FF++ target/source sequence IDs are matched only to the target's original FF++ video; DFD remains matched by target and scene. Corpus-prefixed IDs (`dfd_<id>`, `ffpp_<id>`) precede `split_by_connected_identities`. Combined benchmarks require 20 usable components by default, report actual cohort/corpus counts, isolate cached results by detector baseline, and reject saved attacks from different folds. A requested corpus must contain its own same-corpus matched clips; combined detector and window-sweep runs drop both pair members when either member fails feature extraction. FF++ IDs identify sequences; verifying repeated people across sequences would require person-identity metadata. The project's dataset bundle contains DFD/UBFC and injected samples, but no FF++ c23 corpus, so real combined-cohort results and revised CIs remain **pending**.
 
 **Step 4.2 counter-defense:** `spoof_defense.py` adds a face-perimeter RGB control trace and ten features for skin/control cardiac energy and coherence, residuals from the rigid injection vector, and second-harmonic power. The comparison fits 51-feature and 61-feature logistic models on identical usable clean windows with the original connected-identity folds, then evaluates held-out clean clips and A–D attacks. Section 6.8 describes the features and evaluation. The separate perimeter cache is version 1; the portable baseline model and existing RGB/ROI/landmark schemas are preserved.
 
@@ -166,7 +166,7 @@ For real compression verification, upload a clip, open **Act 4 → Live Stress**
 
 Codec and H.264 bitrate changes restart both comparison sides and clear current readings. Switching codecs clears scorecard rows; changing only the window reuses the encoded file. Source changes, upload replacement/removal, reset, and shutdown cancel the encode and release playback handles before removing temporary files on Windows. Encoding errors are reported without recording partial scorecard measurements; selecting Fast JPEG Sim resumes processing.
 
-Preparation also copies available `dfd_detector.json` weights into `demo_assets/models/`. Use `--detector-weights <path>` to choose a model, or `--export-detector` with optional `--roi-cache <path>` to validate and refit from v2 M2 traces. The console prefers the pack model, then `models/dfd_detector.json` (override with `CARDIOBREAK_DETECTOR_WEIGHTS`). Missing or invalid weights leave proxy mode available and produce a readable error if trained mode is requested. The Drive's older v1 caches and all cache-version constants are preserved.
+Preparation also copies available `dfd_detector.json` weights into `demo_assets/models/`. Use `--detector-weights <path>` to choose a model, or `--export-detector` with optional `--roi-cache <path>` to validate and refit from v2 M2 traces. The console prefers the pack model, then `models/dfd_detector.json` (override with `CARDIOBREAK_DETECTOR_WEIGHTS`). Missing or invalid weights leave proxy mode available and produce a readable error if trained mode is requested. Older v1 caches and all cache-version constants are preserved.
 
 ### 6.5 Contrast-Normalized Pulse Modulation (Upgrade Step 3.1)
 
@@ -174,7 +174,7 @@ The offline injector and live `LivePulseInjector` share optional `modulation_mod
 
 `make attack-compare COMPARE_CLIPS=36 AMPLITUDE=0.8` invokes `benchmark_modulation_modes` against matched DFD sources and one frozen set of identity-disjoint clean OOF detector folds. Both modes use the same target order, target BPMs, and waveform/dither seeds. Per variant, bypass rate and mean PSNR use only clips successfully scored in both modes. ROC-AUC uses the entire clean baseline with only those paired clip scores replaced, so AUC collapse is comparable on the same population. The comparison records actual paired counts, clip IDs, mode-specific failures, and multiplicative-minus-additive differences for bypass, AUC drop, and PSNR.
 
-Mode-specific outputs and ROI caches are separate. `make attack MODULATION=multiplicative` writes `cache/attack_results_multiplicative.json`; additive keeps `cache/attack_results.json`. Resume checks mode, amplitude, and clean AUC, treating legacy untagged results as additive. The paired runner starts fresh and writes local `cache/modulation_comparison.json`, `cache/modulation_comparison_additive.json`, and `cache/modulation_comparison_multiplicative.json`; temporary FFV1 videos are purged by default. RGB/ROI/landmark cache versions remain `3`/`2`/`1`, with the existing Drive `.npz` schemas.
+Mode-specific outputs and ROI caches are separate. `make attack MODULATION=multiplicative` writes `cache/attack_results_multiplicative.json`; additive keeps `cache/attack_results.json`. Resume checks mode, amplitude, and clean AUC, treating legacy untagged results as additive. The paired runner starts fresh and writes local `cache/modulation_comparison.json`, `cache/modulation_comparison_additive.json`, and `cache/modulation_comparison_multiplicative.json`; temporary FFV1 videos are purged by default. RGB/ROI/landmark cache versions remain `3`/`2`/`1`, with the existing `.npz` schemas.
 
 **Research status: complete.** The real additive-vs-multiplicative comparison
 paired all 36 original frozen-model true-positive DFD fakes for every variant at
@@ -294,7 +294,7 @@ training variability. The five-component DFD sample remains a limitation.
 The [run record](docs/STEP_4_2_RUN.md) documents extraction settings, artifact
 provenance and reproduction commands.
 
-For the real run, all 160 selected Drive videos pass their recorded size and
+For the real run, all 160 selected dataset videos pass their recorded size and
 SHA-256 checks. The original 122-clip baseline reproduces AUC `0.6685483871`.
 Clean perimeter extraction yields 348 windows, and all 36 original attack
 targets complete A-D injection and feature archiving without failures. Requiring
@@ -351,14 +351,14 @@ recomputed per-video AUCs all pass. Figure 6 is generated through
 - **Automated Verification (`tests/`):** The current suite passes `175` offline unit and integration tests covering signal processing, DFD/FF++ parsing and corpus-isolated identity splits, SVM calibration, portable cache/model behavior, additive/multiplicative modulation, Variant D, compression-survival H.264 telemetry and cleanup, spoof-defense feature/evaluation logic, paired component bootstrapping, figure generation, the OpenCV viewer, and the Live Forensic Lab (`make test`). The verified run sets `PYTHONWARNINGS=error` and completes in `784.451 s` with zero failures, skips or Python warnings. `make test-ui` runs all `47` UI checks; `make test-h264` runs the `6` focused compression checks with bundled FFmpeg.
 - **Step 1.2 Verification:** All `118` tests pass on the project's Python `3.12` environment with no failures or skips under `-W error::ResourceWarning`. Portable probabilities match scikit-learn to `1e-10`; uploaded/prepared clips and both attack sides exercise trained scoring. Syntax compilation, `git diff --check`, model-pack preparation, and HTTP checks for `/` and `/api/health` pass. Browser checks confirm model selection and gate labels in Acts 2–3 with no console errors. The test run still emits the scikit-learn `SVC(probability=True)` FutureWarning and a Starlette/httpx deprecation warning; warning cleanup remains pending in Phase 2.
 - **Step 1.3 Verification:** `make test` passes all `123` tests with zero failures or skips under Python `3.12` and `-W error::ResourceWarning`; `make test-h264` passes all `6` focused checks. Tests probe an actual MP4 stream for H.264/TV-range `yuv420p`, verify matching frame positions through playback and looping, validate file-bitrate telemetry, and cover active-process cancellation, partial-output failure, cleanup, and JPEG recovery. All `25` source/test Python files compile and `git diff --check` passes. HTTP `/` and `/api/health` return `200`. Browser checks verify the codec selector, disabled runtime injection in H.264 mode, visible encoding/bitrate telemetry in the compact layout, `500`/`250 kbps` re-encoding, clean-reference behavior, JPEG fallback, and no console errors. The synthetic browser clip verifies playback and compression telemetry; pulse recovery is covered by mocked-landmarker tests. The existing SVC FutureWarning and Starlette/httpx deprecation warning remain, so the roadmap's zero-warning goal is still pending Phase 2.
-- **Step 2.1 Verification:** The hardened cache/lifecycle implementation and native `2,001`-frame tracker smoke remain covered as described above. The original supplied-Drive `6-gt` UBFC recording was then rerun using the staged `2.196 GB` AVI, ground truth, and portable v3 RGB traces. It produced `13` valid windows: Green MAE `8.043 BPM`, CHROM `3.680 BPM`, and POS `3.559 BPM`; source and ground-truth SHA-256 values are recorded in `cache/roadmap/ubfc_6_gt_result.json`. This is a heart-rate MAE result only; UBFC is not mixed into DFD/FF++ classification. The warning-enforced suite passes `175` tests with zero failures, skips or Python warnings; all current Python files compile and `git diff --check` passes.
+- **Step 2.1 Verification:** The hardened cache/lifecycle implementation and native `2,001`-frame tracker smoke remain covered as described above. The original staged `6-gt` UBFC recording was then rerun using the staged `2.196 GB` AVI, ground truth, and portable v3 RGB traces. It produced `13` valid windows: Green MAE `8.043 BPM`, CHROM `3.680 BPM`, and POS `3.559 BPM`; source and ground-truth SHA-256 values are recorded in `cache/roadmap/ubfc_6_gt_result.json`. This is a heart-rate MAE result only; UBFC is not mixed into DFD/FF++ classification. The warning-enforced suite passes `175` tests with zero failures, skips or Python warnings; all current Python files compile and `git diff --check` passes.
 - **Step 2.2 Verification:** `make test` passes all `137` tests on Windows/Python `3.12` with scikit-learn `1.9.1`; the final run also sets `PYTHONWARNINGS=error` and completes with zero failures, skips, or warnings. Six new calibration tests cover RBF/linear aliases, three/two-fold calibration, the single-minority logistic fallback, training-only fold counts, identity isolation, repeatability/cloning, older constructor signatures, and JSON-safe classifier telemetry. Adding `httpx2` resolves the Starlette TestClient deprecation; `httpx` remains available for older FastAPI/Starlette versions. Dependency compatibility and a requirements-install dry run pass. All `25` source/test Python files compile and `git diff --check` passes. An actual `make ui UI_ARGS="--no-browser --port <port>"` smoke run returns `200` for `/` and `/api/health`, switches trained DFD/proxy scoring with the expected `0.65`/`0.50` gates, emits no Python warnings, and leaves no running smoke server. Cache versions (`3`/`2`/`1`), published logistic metrics, and portable DFD weights are preserved; fresh SVM probabilities may differ from the former calibration.
 - **Step 2.3 Verification:** The full `make test` run passes all `139` tests with `PYTHONWARNINGS=error`; `make test-ui` passes all `43` UI tests under `-W error`. Both complete with zero failures, skips, or Python warnings on Windows/Python `3.12`. Two new regression tests cover detection finishing after camera stop across three camera modes and after source switching across four clip modes, verifying that stale frames cannot publish or refill buffers. All `27` source/test Python files compile and `git diff --check` passes. A native `make ui` smoke run under `PYTHONWARNINGS=error` verifies HTTP `/` and `/api/health`, camera frames over a real WebSocket with MediaPipe, trained/proxy engine selection, uploaded playback and attack processing, H.264 `yuv420p` encoding/playback with positive file-bitrate telemetry, MJPEG output, and upload/codec/camera cleanup. The configured camera target remains `24 FPS`; the smoke server and temporary artifacts are removed. The six-second uniform synthetic clip exercises no-face handling and transport/codec behavior; pulse recovery and trained probabilities are covered by the mocked-landmarker tests. Cache versions, dataset isolation, public API routes, `DemoManifest`, and worker method signatures are preserved.
 - **Step 3.1 Verification:** All 36 original-model true-positive DFD targets paired successfully for A-D in additive and multiplicative modes, with the frozen Step 4.2 baseline signature unchanged. The measured bypass/AUC/PSNR comparison is exported to `docs/results/roadmap_step31_step33.json`; the original cache schemas, API routes, `DemoManifest`, and worker compatibility remain preserved.
 - **Step 3.2 Verification:** `make test` passes all `175` tests with `PYTHONWARNINGS=error` and zero failures, skips, or Python warnings. New coverage checks Variant D's second harmonic, 0.25 Hz respiratory sidebands, seeded HRV, amplitude normalization, offline dispatch, FFV1/live pulse recovery in both modulation modes, API configuration, and pixel-identical fresh/resumed D output. Syntax compilation and `git diff --check` pass. The real DFD run measured Variant D at amplitude `0.8` and included it in the completed four-amplitude compression grid.
 - **Step 3.3 Verification:** The real H.264 run contains 48 valid A-D/amplitude/bitrate points and zero skipped points. It uses real `libx264` `yuv420p`, reports measured bitrate, PSNR, recovered BPM, pulse survival and frozen-fold detector survival, and removes temporary MP4s. The compact audit records the exact target scope and source hashes.
-- **Step 4.1 Verification:** Tests cover FF++ parsing, same-corpus matching, corpus namespaces, raw/c40 and UBFC exclusion, separate caches, invalid roots, requested-c23 validation, extraction-failure pair removal, synthetic 20-component fold fitting and 1,000-draw M2/M3 bootstraps, the minimum-component requirement, and rejection of mismatched saved attack baselines. Its verification passed 164 tests before Step 4.2; see the current suite count above. `make attack` and `make bootstrap` share `MAX_PAIRS` for reproducible provenance. The shared folder and workspace do not contain FF++ c23 clips, so real expanded-cohort measurements remain pending.
-- **Step 4.2 Verification (complete):** Eleven focused tests cover defense features, aligned windows, identity-disjoint A–D scoring, paired component AUC intervals, `fig6` export, and compact feature archives surviving FFV1 cleanup. All 175 tests pass with `PYTHONWARNINGS=error` in 784.451 seconds, with zero failures, skips or Python warnings; all 30 Python files compile and `git diff --check` passes. All 160 selected Drive sources (1.255 GiB) match their SHA-256 and byte sizes. The original 122-clip baseline reproduces `0.6685483871` AUC; clean extraction yields 348 windows and all 144 A-D attacks complete without failures. The matched comparison scores 116 clips/335 windows and 35 targets per variant with five identity components. Figure 6, per-video results, paired intervals and provenance are exported under `docs/`; AUC recomputation, source/feature hashes, original fold membership, equal model windows, identity isolation and matched controls pass the final audit. The clean-only augmented model does not demonstrate improved attack resistance. The perimeter cache remains version 1, RGB/ROI/landmark versions remain 3/2/1, and `models/dfd_detector.json` is unchanged. [The run record](docs/STEP_4_2_RUN.md) documents reproduction and artifacts.
+- **Step 4.1 Verification:** Tests cover FF++ parsing, same-corpus matching, corpus namespaces, raw/c40 and UBFC exclusion, separate caches, invalid roots, requested-c23 validation, extraction-failure pair removal, synthetic 20-component fold fitting and 1,000-draw M2/M3 bootstraps, the minimum-component requirement, and rejection of mismatched saved attack baselines. Its verification passed 164 tests before Step 4.2; see the current suite count above. `make attack` and `make bootstrap` share `MAX_PAIRS` for reproducible provenance. The project dataset bundle and workspace do not contain FF++ c23 clips, so real expanded-cohort measurements remain pending.
+- **Step 4.2 Verification (complete):** Eleven focused tests cover defense features, aligned windows, identity-disjoint A–D scoring, paired component AUC intervals, `fig6` export, and compact feature archives surviving FFV1 cleanup. All 175 tests pass with `PYTHONWARNINGS=error` in 784.451 seconds, with zero failures, skips or Python warnings; all 30 Python files compile and `git diff --check` passes. All 160 selected dataset sources (1.255 GiB) match their SHA-256 and byte sizes. The original 122-clip baseline reproduces `0.6685483871` AUC; clean extraction yields 348 windows and all 144 A-D attacks complete without failures. The matched comparison scores 116 clips/335 windows and 35 targets per variant with five identity components. Figure 6, per-video results, paired intervals and provenance are exported under `docs/`; AUC recomputation, source/feature hashes, original fold membership, equal model windows, identity isolation and matched controls pass the final audit. The clean-only augmented model does not demonstrate improved attack resistance. The perimeter cache remains version 1, RGB/ROI/landmark versions remain 3/2/1, and `models/dfd_detector.json` is unchanged. [The run record](docs/STEP_4_2_RUN.md) documents reproduction and artifacts.
 - **Published Visualizations:** [docs/figures/](docs/figures/) contains the five historical CardioBreak_Data figure PNGs plus the new real Step 4.2 Figure 6, all embedded in Sections 3–6. `make figures` opens the published charts in `docs/figures/`; generated local `figures/` and presenter `demo_assets/` remain ignored by Git.
   - `fig1_m1_hr_ci.png` — UBFC-rPPG MAE with 95% subject CI vs. `5.0 BPM` gate
   - `fig2_m2_ablation.png` — M2 feature ablation progression (`0.5516 → 0.6247 → 0.6685`)
@@ -368,6 +368,255 @@ recomputed per-video AUCs all pass. Figure 6 is generated through
   - `fig6_defense_roc.png` — Matched clean/A-D 51-vs-61 feature comparison; no demonstrated counter-defense gain
 
 ---
+
+
+---
+
+## 8. Setup, Data & Reproducibility Guide
+
+This section collects the practical setup, data-layout, command and reproduction details. The README stays short on purpose; everything technical is documented here.
+
+### 8.1 Environment & Local Demo
+
+The project `.venv` uses **Python 3.12** for MediaPipe and the FastAPI/Uvicorn console. The `175` offline tests mock MediaPipe calls and require no datasets or camera. Codec tests use the real FFmpeg executable bundled with `imageio-ffmpeg`. `make test` treats both `ResourceWarning` and `FutureWarning` as errors. Current Starlette test clients use `httpx2`; `requirements.txt` also retains `httpx` for older FastAPI/Starlette versions.
+
+```powershell
+# Option A: uv (recommended for Python 3.12 on Windows; .venv has no pip by default)
+uv venv .venv --python 3.12
+uv pip install --python .venv/Scripts/python.exe -r requirements.txt
+
+# Option B: standard venv / pip
+python -m venv .venv
+# Windows: .venv\Scripts\activate  |  Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+On a fresh clone, `make ui`, `make webcam`, `make demo`, `make compare`, `make figures`, `make results`, and `make test` work without any dataset:
+
+- `models/dfd_detector.json` is the portable trained 51-feature DFD classifier.
+- `models/face_landmarker.task` is the bundled MediaPipe Face Landmarker (also auto-downloaded by the code if missing).
+- `samples/` contains four matched real/fake DFD pairs and four attacked Variant A–D preview clips (see Section 8.8 and [`samples/README.md`](samples/README.md)).
+- `docs/figures/` contains the six published PNG figures; `docs/results/` contains the audited result JSONs; `presentation/` contains the walkthrough deck.
+
+The standalone **OpenCV viewer** controls are:
+
+- **`< Prev` / `Next >`** (`p` / `n`, `Backspace` / `Space`): switch videos in a folder or playlist.
+- **`Mode: POS` / `CHROM` / `Green`** (`m`): cycle pulse extraction algorithms live.
+- **`Open`** (`o`): open a file dialog to pick any local video clip.
+- **Quit** (`q`, `ESC`, or window `[X]` button): exit cleanly.
+
+The web console's `PreviewWorker` (`ui/capture.py`) owns capture handles, source transitions, locks, uploads, and MJPEG publishing. `ui/camera_pipeline.py` handles camera frame analysis and rendering; `ui/clip_pipeline.py` handles single clips, uploaded attacks, JPEG/H.264 stress, and prepared comparison pairs. Both operate on the worker's existing state, so source-generation checks and analysis buffers remain shared. Telemetry formatting, upload storage, and H.264 encoding retain their dedicated `telemetry.py`, `uploads.py`, and `compression.py` helpers. The console accepts local `.mp4`/`.avi`/`.mkv`/`.mov` uploads up to `500 MB`, carries the uploaded source across Acts 1–4, and offers browser device selection/mirroring with an OpenCV camera fallback on the Python host.
+
+**Optional demo pack (`make prepare`)** requires a downloaded dataset bundle. It copies up to two matched real/fake clip pairs plus available attacked variants into `demo_assets/clips/`, copies the published PNG charts into `demo_assets/figures/`, and writes asset paths and normalized M1–M4 metrics to `demo_assets/manifest.json`. It also copies available portable detector weights into `demo_assets/models/dfd_detector.json`. The generated pack stays out of Git; the report's published charts are kept separately in `docs/figures/`.
+
+```powershell
+make prepare DRIVE_DATA="path/to/CardioBreak_Data"
+# or: .venv\Scripts\python.exe -m ui.prepare_demo --drive "path/to/CardioBreak_Data"
+
+# Direct CLI options: --max-pairs 3, --no-download-model, --variant a|b|c|d
+.venv\Scripts\python.exe -m ui.prepare_demo --check-only   # verify a prepared pack
+```
+
+Dataset-dependent Make targets check `DRIVE_DATA` first (`data/step42` by default) and print a setup tip if the folder is missing.
+
+**Portable DFD model & scoring modes.** `models/dfd_detector.json` stores the ordered 51 feature names, `StandardScaler` means/scales, and `LogisticRegression` coefficients/intercept. It was fitted from `122` usable DFD clips (`348` windows); identity-disjoint cross-validation on those v2 ROI caches reproduces the published `0.668548` ROC-AUC. The exported presentation model is fitted on all selected windows, so its scores on those same clips are training-set scores, while the report's research metrics remain out-of-fold results. Trained mode uses `extract_video_window_features` and the exported fake probability directly; proxy mode keeps its webcam calibration and score smoothing. Changing engines clears detector buffers and the session scorecard. The `0.65` trained UI probability threshold is a presentation setting; the offline benchmark votes at `0.50` and separately requires ROC-AUC `>= 0.65`. The console loads the pack's `models/dfd_detector.json` first, then the project model; override the project location with `CARDIOBREAK_DETECTOR_WEIGHTS`. A missing or invalid model disables trained selection while proxy and camera workflows remain available. `/api/detector-config` accepts optional `scoring_mode: "proxy" | "trained_dfd"` alongside `simulate_deepfake`.
+
+```powershell
+.venv\Scripts\python.exe -m ui.prepare_demo --drive "path/to/CardioBreak_Data" --detector-weights "models/dfd_detector.json"
+.venv\Scripts\python.exe -m ui.prepare_demo --drive "path/to/CardioBreak_Data" --export-detector
+# Optional cache override: --roi-cache "path/to/m2_roi_signals"
+```
+
+`--export-detector` performs identity-disjoint validation before the final fit and uses only matching v2 DFD caches. It skips legacy v1 caches and UBFC traces without rewriting them. Saved M2 metrics alone do not contain trained coefficients; rebuilding requires ROI traces. `--no-copy` validates an existing model without copying it and cannot be combined with `--export-detector`.
+
+### 8.2 Dataset Sources & Expected Local Layout
+
+Datasets are **not** included in the repository; only the small `samples/` clips are. Download the original data from the official sources:
+
+| Dataset | Used for | Official source |
+|---|---|---|
+| **Google DeepFakeDetection (DFD)**, part of FaceForensics++ | Step 2 detector training/evaluation, Step 3/4 attacks and stress tests | <https://github.com/ondyari/FaceForensics> (follow the dataset request form linked in `dataset/README.md`) |
+| **FaceForensics++ c23** (optional) | Combined-corpus evaluation and CIs | <https://github.com/ondyari/FaceForensics> (same request form) |
+| **UBFC-rPPG** | Step 1 heart-rate MAE validation only | <https://sites.google.com/view/ybenezeth/ubfcrppg> |
+
+Please cite the original dataset papers and follow each dataset's terms of use. The project no longer depends on any shared Drive folder; all results/figures used in this report are tracked under `docs/`.
+
+Point `DRIVE_DATA` at a folder with this layout (the project scripts stage it locally at `data/step42`):
+
+```text
+<DRIVE_DATA>/
+├── dfd_dataset/
+│   ├── DFD_original sequences/
+│   │   └── 06__kitchen_still.mp4
+│   └── DFD_manipulated_sequences/
+│       └── 06_15__kitchen_still__QRCD27P8.mp4
+├── ubfc_rppg/
+│   └── 6-gt/
+│       ├── vid.avi
+│       └── gtdump.xmp          # or gtdump.txt / ground_truth.txt
+├── injected_samples/           # optional lossless FFV1 attack outputs (large)
+└── cache/                      # optional pre-extracted RGB/ROI traces and result JSONs
+```
+
+`data/ubfc_rppg/README.md`, `data/faceforensics_c23/README.md`, and `data/injected_samples/README.md` document the supported folder layouts. The 122-clip DFD cohort in the published results comes from a quality-gated subset of the supplied DFD pairs; with only the raw official download, rerunning the full pipeline regenerates caches and may produce a different sample count unless the same clips are filtered.
+
+### 8.3 Local Pipeline Commands, Caches, Single-Clip UBFC & Colab
+
+```powershell
+# Point Make targets at your downloaded / staged dataset folder
+make detector DRIVE_DATA="D:/datasets/CardioBreak_Data"
+make benchmark DRIVE_DATA="D:/datasets/CardioBreak_Data"
+make rppg-clip CLIP=6-gt DRIVE_DATA="D:/datasets/CardioBreak_Data"
+```
+
+Precomputed caches and local JSON result files are working artifacts and are not tracked in Git; regenerating them requires the datasets. The audited published results and figures live in `REPORT.md`, `docs/figures/`, and `docs/results/`, and the portable 51-feature model is tracked at `models/dfd_detector.json`.
+
+**Single-clip UBFC evaluation.** The command checks the local cache's video/model size and timestamp fingerprints first, then searches `$(DRIVE_DATA)/cache/rgb_signals` by video byte size. This reuses complete v3 RGB/motion caches created on Colab despite different paths and timestamps. A portable cache hit reads the source file's metadata and ground truth without decoding the AVI or loading/downloading the Face Landmarker model. Portable entries are read without rewriting them. Corrupt entries, incompatible versions, and ambiguous duplicate video sizes are skipped.
+
+On a cache miss, `extract_video_rgb_signals` scans the AVI and closes/recreates its MediaPipe landmarker every `500` frames to bound the native tracker's lifetime. The EMA coordinates, motion history, and timestamps continue across resets. Cleanup closes the active tracker after initialization, refresh, or detection errors and releases the video capture even if tracker shutdown raises an error. Fresh results use the existing local `cache/rgb_signals/` v3 schema.
+
+Both `get_video_rgb_signals` and `evaluate_ubfc_clip` accept optional `rgb_cache_dir: str | Path | None = None`:
+
+```python
+from rppg_core import evaluate_ubfc_clip
+
+metrics = evaluate_ubfc_clip(
+    "data/step42/ubfc_rppg/6-gt/vid.avi",
+    "models/face_landmarker.task",
+    "data/step42/ubfc_rppg/6-gt/gtdump.xmp",
+    rgb_cache_dir="data/step42/cache/rgb_signals",
+)
+```
+
+Direct calls to `extract_video_rgb_signals` can set keyword-only `landmarker_reset_interval` to another positive frame count, or `None` to disable resets for fresh-extraction comparisons. Cache versions stay `3` (RGB), `2` (detector ROI), and `1` (landmarks). UBFC remains a heart-rate evaluation dataset.
+
+The original roadmap's `6-gt` recording was rerun from the staged `data/step42` copy using the portable RGB cache. It produced 13 windows: Green MAE `8.043 BPM`, CHROM `3.680 BPM`, and POS `3.559 BPM`. The source fingerprints and complete result are in `docs/results/roadmap_ubfc_6_gt.json` (working copy at `cache/roadmap/ubfc_6_gt_result.json`); UBFC is not mixed into DFD classification.
+
+**Running full pipelines in Google Colab.** For large-scale uncached runs on cloud CPUs/GPUs, upload the downloaded dataset bundle to Colab (or mount your own Drive) and point the paths at it:
+
+```python
+import sys
+sys.path.insert(0, "/content/CardioBreak")
+
+DATA_ROOT = "/content/CardioBreak_Data"  # your downloaded DFD + UBFC bundle
+
+from deepfake_detector import run_deepfake_detector
+from pulse_attacker import run_pulse_attack
+from forensics_benchmark import run_forensics_benchmark
+
+# Example: run the benchmark and write updated PNG plots
+summary = run_forensics_benchmark(
+    dataset_root=f"{DATA_ROOT}/dfd_dataset",
+    ubfc_root=f"{DATA_ROOT}/ubfc_rppg",
+    model_path="/content/CardioBreak/models/face_landmarker.task",
+    ubfc_rgb_cache_dir=f"{DATA_ROOT}/cache/rgb_signals",
+    roi_cache_dir=f"{DATA_ROOT}/cache/m2_roi_signals",
+    detector_results_path=f"{DATA_ROOT}/cache/m2_results.json",
+    attack_results_path=f"{DATA_ROOT}/cache/m3_results.json",
+    benchmark_cache_dir=f"{DATA_ROOT}/cache/m4",
+    results_path=f"{DATA_ROOT}/cache/m4_results.json",
+    figures_dir=f"{DATA_ROOT}/figures",
+)
+```
+
+### 8.4 Combined DFD + FaceForensics++ Evaluation (Step 4.1)
+
+`make detector` and `make benchmark` read the DFD dataset from `DRIVE_DATA`. To include a separately downloaded FaceForensics++ c23 dataset, pass its root:
+
+```powershell
+make detector FFPP_DATASET="D:/datasets/faceforensics_c23"
+make benchmark FFPP_DATASET="D:/datasets/faceforensics_c23"
+```
+
+The combined loader matches FF++ fakes only to their target's original FF++ video and DFD fakes only to their same-corpus, same-scene DFD real. Before connected-component splitting, IDs are namespaced as `dfd_<id>` and `ffpp_<id>`; UBFC remains reserved for heart-rate MAE validation. The benchmark JSON records usable video count, identity-component count, corpus counts, and 1,000-iteration component-bootstrap intervals. Combined benchmarks require at least 20 usable components by default; the Python API accepts an explicit `min_identity_components` override for smaller diagnostics. FF++ c40/raw copies in a mixed download tree are excluded. ROI caches are separated by corpus and FF++ method while retaining the existing DFD cache location and schemas. A requested corpus must contain its own same-corpus matched real/fake pairs. Combined detector and window-sweep runs drop both pair members if either video fails feature extraction, keeping real controls matched to the fake cohort.
+
+Combined runs write `cache/detector_results_dfd_ffpp.json` and `cache/benchmark_results_dfd_ffpp.json`, with intermediate benchmark files below `cache/benchmark_dfd_ffpp/dfd_ffpp/<baseline signature>/`. To compute paired M3 intervals, first rerun attacks with the same corpora, `MAX_PAIRS`, and frozen folds, for example `make attack FFPP_DATASET="<c23 root>" MAX_PAIRS=80 MAX_CLIPS=36`. This writes `cache/attack_results_dfd_ffpp_additive.json`; the combined benchmark uses it when present. Saved attacks from another detector baseline are rejected. An absent attack file produces clean-detector intervals with M3 pending. The lightweight `make bootstrap FFPP_DATASET="<c23 root>" MAX_PAIRS=80` target rebuilds the clean fold and recomputes the 1,000-draw component bootstrap without rerunning the corneal, H.264, window, or UBFC sweeps. `make attack` and `make attack-compare` use the same configurable `MAX_PAIRS` as benchmark.
+
+The loader uses FF++ sequence IDs from filenames. Establishing disjoint people across repeated sequences would additionally require person-identity metadata. The project's dataset bundle contains DFD, UBFC, caches, figures and injected samples, but no FF++ c23 corpus; real combined-corpus measurements and revised CIs therefore remain pending an approved FF++ c23 download.
+
+### 8.5 Spoof-Aware Counter-Defense Reproduction (Step 4.2)
+
+The optional `spoof_defense.py` path compares the identity-disjoint original 51-feature detector with a separate 61-feature detector. Its ten added window features measure skin/perimeter cardiac power contrast and coherence, RGB residual from the injection vector per skin ROI and its mean, and second-harmonic power relative to the cardiac fundamental per ROI and its mean. The perimeter ring is a geometric ring beside the upper face (hair/background or ears/skin under pose changes); the RGB control trace is stored in its own version-1 cache under `cache/spoof_defense/perimeter`, while the original RGB, ROI, and landmark cache schemas and `models/dfd_detector.json` are unchanged.
+
+Both logistic models train on clean clips only. The comparison refits the 51-feature model on the exact same usable windows as the 61-feature model, retains the original attack folds, and replaces only the attacked fake scores in each full-cohort ROC. `paired_auc_gain_bootstrap` reports 61-minus-51 AUC differences with 95% intervals from 1,000 paired connected-identity-component draws (models fixed during resampling). Use `DEFENSE_BOOTSTRAPS=<count>` on `make defense` to change the draw count, or `n_boot` and `ci` in the Python API.
+
+```powershell
+make attack MAX_PAIRS=80 MAX_CLIPS=36 KEEP_SAMPLE_VIDEOS=36 PURGE_ATTACKS=False
+make defense MAX_PAIRS=80
+```
+
+For DFD + FF++ evaluation, set the same `FFPP_DATASET` on both commands. The runner verifies attack provenance and evaluates clean out-of-fold videos plus retained attacked true-positive fakes from Variants A–D. It reports missing or pruned attack files as skipped samples, and writes `cache/spoof_defense_results.json` and `figures/fig6_defense_roc.png` (tracked copy: `docs/figures/fig6_defense_roc.png`). Step 4.2 is complete with a negative defense result: the real run generated all 144 A–D attacks; usable matched partners leave 116 clean clips (58 real, 58 fake; 335 windows) and 35 attacked targets per variant on the same five identity folds. Clean AUC rises from `0.6837` to `0.6959`, attacked AUC changes are mixed and every paired 95% gain interval includes zero; targeted fake acceptance increases for all four variants.
+
+Step 4.2 can save compact aligned feature archives before each temporary FFV1 attack video is removed, keeping storage bounded to one source clip's A–D outputs plus requested samples:
+
+```powershell
+make attack MAX_PAIRS=80 MAX_CLIPS=36 KEEP_SAMPLE_VIDEOS=3 PURGE_ATTACKS=True DEFENSE_FEATURES=cache/spoof_defense/attack_features
+make defense MAX_PAIRS=80
+```
+
+Each archive binds the original video ID/variant and content hash to the frozen baseline signature, Face Landmarker model hash, extraction settings, and ordered 51+10 feature columns. `make defense` validates those fields before scoring. Missing archives trigger regeneration when resuming an attack with `DEFENSE_FEATURES` enabled; Python callers can set `defense_features_dir` on `run_pulse_attack`. To retain every lossless video instead, use `KEEP_SAMPLE_VIDEOS=36 PURGE_ATTACKS=False`. See [`docs/STEP_4_2_RUN.md`](docs/STEP_4_2_RUN.md), [`docs/results/step42_spoof_defense.json`](docs/results/step42_spoof_defense.json) and [`docs/results/step42_provenance.json`](docs/results/step42_provenance.json).
+
+### 8.6 Modulation, Variant D & Compression Sweep Details
+
+Sections 6.5–6.7 give the methods and results. This subsection lists the command and cache details.
+
+```powershell
+# Quick multiplicative attack; requires DFD clips and their clean ROI caches:
+make attack MODULATION=multiplicative MAX_CLIPS=2 AMPLITUDE=0.8
+
+# Paired comparison on up to 36 clean true-positive DFD fakes, Variants A/B/C/D:
+make attack-compare COMPARE_CLIPS=36 AMPLITUDE=0.8
+```
+
+`make attack` retains `cache/attack_results.json` for additive runs and `cache/attack_results_multiplicative.json` for multiplicative runs, with separate output and ROI-cache directories. Resume checks mode, amplitude, and clean AUC; legacy results without a mode field are treated as additive. `benchmark_modulation_modes` fits the clean identity-disjoint detector folds once and uses identical targets and waveform/dither seeds in both modes. It compares bypass rate, full-baseline ROC-AUC/drop, and PSNR on clips successfully scored in both modes, retaining all other clean scores for AUC. Results include paired counts and per-mode failures in `cache/modulation_comparison.json`, with separate `_additive.json` and `_multiplicative.json` files. Temporary FFV1 videos are purged by default. The real comparison is exported to `docs/results/roadmap_step31_step33.json`; multiplicative bypass is `33.3%`, `38.9%`, `33.3%`, and `30.6%` for A–D, versus additive `38.9%`, `38.9%`, `36.1%`, and `36.1%`.
+
+The offline injector and `LivePulseInjector` accept optional `modulation_mode="additive" | "multiplicative"` (additive default; UI label **Relative**). `/api/attack-config` accepts the same optional field; changing modes resets analysis buffers and the session scorecard, and restart restores additive mode. Session JSON records the selected mode. Prepared attacked clips keep their saved modulation.
+
+Variant D (`generate_variant_d`) reuses the seeded HRV phase generator and synthesizes `(sin(phi) + 0.25*sin(2*phi - 0.6)) * (1 + 0.12*sin(2*pi*0.25*t + respiratory_phase))`. The offline waveform is normalized so its largest absolute sample equals the requested amplitude. `LivePulseInjector` shares the carrier/envelope helper but uses a conservative amplitude bound (it cannot inspect future frames for whole-window peak normalization); live HRV retains its causal integrator. Select **D** in Act 3 for live/uploaded injection, or pass `variant="variant_d"` to `inject_pulse_into_video`. `run_pulse_attack` and `make attack` include A–D by default; `python -m ui.prepare_demo --variant d` can prefer prepared D clips. Both additive and multiplicative modes are supported; resuming an A–C result adds D without rerunning completed tiers and preserves its original per-variant seeds.
+
+Compression-resilient sweep (`evaluate_attack_under_compression`, Upgrade Step 3.3) accepts an amplitude-to-FFV1 mapping, ordered path list, or a directory containing `amplitude_0p8.mkv`, `amplitude_1p2.mkv`, `amplitude_1p6.mkv`, and `amplitude_2p2.mkv`. For every amplitude it calls the real `reencode_h264_bitrate` encoder at `2000`, `1000`, and `500 kbps`, then scores the encoded clip with the same frozen identity-disjoint OOF fold. Temporary MP4s are removed by default; `keep_encoded=True` requires an explicit `output_dir`. The real runner writes `cache/roadmap/compression_sweep.json` and compact export `docs/results/roadmap_step31_step33.json`; `make roadmap-evals` runs the staged real modulation comparison and H.264 survival grid (48 valid points, zero skipped).
+
+**Verify H.264 compression in Act 4.** Upload a local video, open **Act 4 → Live Stress**, select **Codec → Real H.264 yuv420p**, and choose `2M`, `1M`, `500k`, or `250k`. FFmpeg encodes the clip in a background thread with `libx264`, `preset="ultrafast"`, TV-range `yuv420p`, and no audio; **4M** is the unchanged clean reference and skips encoding. The console displays encoding status, target/measured file bitrate, encoded size and duration, then starts both sides at matching frame indexes. State/session JSON records `codec`, `pixel_format`, `encode_status`, `encoded_size_bytes`, and `encoded_duration_sec`; average file bitrate includes MP4 overhead. H.264 encodes the uploaded video as supplied (upload an already attacked clip to test pulse survival); the **Injected** input control is disabled while H.264 is selected. Changing codec or bitrate restarts aligned playback and clears current readings; switching codec clears scorecard rows; changing only the window reuses the encoded file. Source changes, upload replacement/removal, restart, and shutdown cancel pending work and clean up temporary MP4s after releasing playback handles. An encode failure displays an error; select **Fast JPEG Sim** to continue. `/api/stress-config` accepts optional `codec: "jpeg" | "h264"` alongside `preset`, `input_mode`, and `window_sec`; H.264 requires an active uploaded Act 4 source and raw input. Run `make test-h264` for focused codec, playback, cancellation, cleanup, and telemetry checks.
+
+**SVM probability calibration.** Offline RBF and linear SVM training uses `StandardScaler` followed by `CalibratedClassifierCV(estimator=SVC(...), cv=3, method="sigmoid", ensemble=False)`, replacing the deprecated `SVC(probability=True)` on scikit-learn `1.9+`. The calibration fold count is chosen from each identity-disjoint training fold: three when each class has at least three windows, or two when the minority count is two. With one minority-class window, the fold uses the balanced logistic model (`C=0.2`) because held-out SVM calibration cannot fit that sample. Held-out evaluation identities are excluded from fitting and calibration. `fold_classifiers` records actual classifiers, calibration settings, and fallback reasons. Fresh SVM runs can produce different probabilities/metrics from the former libsvm calibration; published logistic-regression results and `models/dfd_detector.json` retain their values.
+
+### 8.7 Makefile Command Reference
+
+Run `make help` to list shortcuts. Dataset-dependent targets require a dataset under `DRIVE_DATA` (default `data/step42`); the rest work on a fresh clone.
+
+| Command | Description | Default / Options |
+|---|---|---|
+| `make help` | Show available commands | Default goal |
+| `make ui` | Launch local real-time laptop-camera web UI (`http://localhost:8000`) | `UI_ARGS="--no-browser --port 8001"` overrides CLI options |
+| `make webcam` | Live webcam BPM monitor | `METHOD=pos` (`chrom`, `green`), `WINDOW=10` |
+| `make demo` | Play included attacked sample clips (Variants A–D) | `samples/attacked`; no dataset needed |
+| `make compare` | Side-by-side playlist: unmodified fake vs. its Variant B attacked copy | `samples/fake/01_kitchen_still_fake.mp4` vs. `samples/attacked/variant_b.mp4` |
+| `make results` | Print saved headline metrics from tracked `docs/results/` JSONs | No dataset needed |
+| `make figures` | Open the published PNG charts | Opens `docs/figures` |
+| `make prepare` | Prepare clip pairs, PNG figures, metrics manifest & available DFD JSON weights | `DRIVE_DATA="path/to/CardioBreak_Data"` (optional) |
+| `make test` | Run all `175` offline tests (`ResourceWarning` / `FutureWarning` = error) | No datasets needed |
+| `make test-ui` | Run all `47` UI/API/pipeline tests (all warnings = error) | Covers modulation, Variant D, source-switch races, WebSocket/MJPEG, trained scoring, H.264 and cleanup |
+| `make test-fast` | Run `16` benchmark & live demo UI tests | Quick check |
+| `make test-h264` | Run `6` focused real H.264, playback, cleanup & cancellation checks | Bundled FFmpeg; no datasets needed |
+| `make ubfc` | Run 8-subject UBFC evaluation with 95% CIs | Reuses `rgb_signals` cache |
+| `make rppg-clip` | Evaluate one UBFC recording using RGB caches first | `CLIP=6-gt`, `$(DRIVE_DATA)/cache/rgb_signals` |
+| `make stage-roadmap-data` | Legacy helper that stages `6-gt` using the old `gdown` Drive helper | Writes local `data/step42`; not needed for normal runs |
+| `make ubfc-original` | Rerun the original UBFC `6-gt` recording from staged data | Writes `cache/roadmap/ubfc_6_gt_result.json` |
+| `make detector` | Run 5-fold identity-disjoint deepfake detector | `MAX_PAIRS=80`, reuses `m2_roi_signals`; optional `FFPP_DATASET` |
+| `make attack` | Run adversarial pulse injection bypass test | `MAX_CLIPS=2`, `MODULATION=additive|multiplicative`, `AMPLITUDE=0.8` |
+| `make attack-compare` | Compare both modulation modes with one frozen OOF baseline | `COMPARE_CLIPS=36`, `AMPLITUDE=0.8`, `MAX_PAIRS=80` |
+| `make roadmap-evals` | Run real Step 3.1 modulation comparison and Step 3.3 H.264 survival grid | 36 TP targets; 4 amplitudes × 3 bitrates × A–D |
+| `make benchmark` | Run corneal, bitrate, window sweeps & plot generation | Saves under `cache/` & `figures/` |
+| `make bootstrap` | Recompute 1,000 M2/M3 component CIs without full stress sweeps | Optional `FFPP_DATASET`, `MAX_PAIRS=80` |
+| `make defense` | Compare M2-51 vs. spoof-aware 61-feature detector on clean and A–D attacks | `DEFENSE_FEATURES=...`; same `MAX_PAIRS`/corpora |
+| `make clean` | Clean local `__pycache__`, `cache/`, local test `.mkv`s | Never touches downloaded datasets |
+
+### 8.8 Sample Clips, Presentation & Tracked Artifacts
+
+- `samples/`: 12 clips (~39 MB) — 4 real/fake DFD pairs (`01_kitchen_still`, `02_secret_conversation`, `03_talking_against_wall`, `04_kitchen_still`) plus 4 attacked previews (`variant_a..d.mp4`) of pair 01. See [`samples/README.md`](samples/README.md) for the original DFD filenames, durations and attribution. Only the attacked previews are H.264 viewing copies of the 15 s injection window; the research attack uses lossless FFV1 clips (~261 MB each, too large for Git), so preview MP4s must not be used to reproduce reported attack numbers.
+- `presentation/`: walkthrough deck `CardioBreak_Walkthrough.pptx` and its exported `CardioBreak_Walkthrough.pdf` (38 slides; title slide contains no team names or supervisors), plus the figure PNG used by the deck.
+- Tracked on purpose despite generic ignore rules: `samples/**/*.mp4`, `models/face_landmarker.task`, and `presentation/`. Ignored local/working artifacts: `cache/`, `figures/`, `demo_assets/`, `data/step42/`, `data/injected_samples/step42/`, `.venv/`.
+- The repository is self-contained for local demos/tests without considering the dataset. Deleting a local or Drive dataset copy does not affect any tracked file or fresh-clone workflow.
 
 ## References
 1. R. Szeliski, *Computer Vision: Algorithms and Applications*, 2nd ed., Springer, 2022.

@@ -88,7 +88,7 @@ help:
 	@echo "  make webcam      Start live webcam heart-rate monitor (POS/CHROM/Green + Open button)"
 	@echo "  make demo        Play the included attacked sample clips (Variants A-D) with Prev/Next"
 	@echo "  make compare     Compare the included fake clip with its Variant B attacked copy"
-	@echo "  make results     Print saved M1-M4 experiment metrics from experiment result JSONs"
+	@echo "  make results     Print saved M1-M4 headline metrics from tracked docs/results JSONs"
 	@echo "  make figures     Open the saved PNG result charts in docs/figures"
 	@echo "  make ubfc        Run 8-subject UBFC heart-rate check using cached RGB signals"
 	@echo "  make rppg-clip   Run single-clip UBFC check on CLIP=$(CLIP) (RGB cache first)"
@@ -163,10 +163,9 @@ compare:
 # 3. VIEWING SAVED RESULTS & PLOTS (Instant, No Re-computation)
 # ----------------------------------------------------------------------------
 
-# Reads saved experiment files (m2_results.json, m3_results.json,
-# m4_results.json) from $(DRIVE_DATA)/cache and prints headline numbers.
-results: check-drive
-	"$(PYTHON)" -c "import json; from pathlib import Path; c = Path(r'$(DRIVE_DATA)/cache'); m2 = json.loads((c / 'm2_results.json').read_text()) if (c / 'm2_results.json').is_file() else {}; m3 = json.loads((c / 'm3_results.json').read_text()) if (c / 'm3_results.json').is_file() else {}; m4 = json.loads((c / 'm4_results.json').read_text()) if (c / 'm4_results.json').is_file() else {}; print('=== DETECTOR (Step 2) ==='); [print(f'  {k}: ROC-AUC={v[\"video_roc_auc\"]:.4f} | Acc={v[\"video_accuracy\"]:.4f}') for k, v in m2.get('models', {}).items()]; print('=== ATTACK BYPASS (Step 3) ==='); [print(f'  {v}: Bypass={d[\"bypass_rate\"]*100:.1f}% | AUC {d[\"clean_video_roc_auc\"]:.4f} -> {d[\"attacked_video_roc_auc\"]:.4f} | PSNR={d[\"mean_psnr_db\"]:.2f} dB') for v, d in m3.get('variants', {}).items()]; print('=== CORNEAL STUDY (Step 4A) ==='); cs = m4.get('corneal_study', {}); cs and print(f'  Median iris={cs.get(\"median_iris_width_px\",0):.1f} px | IoU AUC={cs.get(\"iou_roc_auc\",0):.4f} | NCC AUC={cs.get(\"ncc_roc_auc\",0):.4f}'); print('=== UBFC 15s MAE (Step 1) ==='); um = m4.get('ubfc', {}).get('windows', {}).get('15s', {}).get('methods', {}); [print(f'  {alg}: {stat[\"point_estimate\"]:.2f} BPM [{stat[\"ci_low\"]:.2f}, {stat[\"ci_high\"]:.2f}]') for alg, stat in um.items()]"
+# Prints a compact summary of the tracked audited JSONs in docs/results/.
+results:
+	"$(PYTHON)" scripts/print_results.py
 
 # Opens the published figures folder containing the saved PNG charts
 # (docs/figures is tracked in Git, so this works on a fresh clone):

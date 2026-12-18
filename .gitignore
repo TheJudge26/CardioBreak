@@ -126,12 +126,12 @@ logs/
 *.log
 
 
-# Pretrained model files
+# Pretrained model files: keep the bundled MediaPipe Face Landmarker for fresh clones.
 *.task
+!models/face_landmarker.task
 
 # Local UI demo asset packs & Windows ADS metadata
 demo_assets/
 *:Zone.Identifier
 
-# Local presentation folder (not tracked)
-presentation/
+# The walkthrough deck in presentation/ is tracked on purpose.

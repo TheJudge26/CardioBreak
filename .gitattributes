@@ -20,5 +20,6 @@
 *.jpeg binary
 *.gif binary
 *.pdf binary
+*.pptx binary
 *.ffv1 binary
 *.mp4 binary
