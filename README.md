@@ -128,7 +128,7 @@ CardioBreak/
 
 Everything technical lives in **[REPORT.md](REPORT.md)**:
 
-- Milestones 1–4: rPPG, detector features and anti-leakage controls, pulse attack Variants A–D, H.264/window/corneal stress tests, and the counter-defense.
+- Steps 1–4: rPPG, detector features and anti-leakage controls, pulse attack Variants A–D, H.264/window/corneal stress tests, and the counter-defense.
 - Section 8: environment setup, dataset sources and layout, command reference, cache semantics, Colab instructions and reproducibility notes.
 - Additional run records: [`docs/STEP_4_2_RUN.md`](docs/STEP_4_2_RUN.md), [`docs/STEP_3_1_3_3_RUN.md`](docs/STEP_3_1_3_3_RUN.md), [`docs/UPGRADE_ROADMAP.md`](docs/UPGRADE_ROADMAP.md).
 - Audited data: [`docs/results/`](docs/results/) and [`docs/figures/`](docs/figures/).

@@ -22,7 +22,7 @@
 #   make detector DRIVE_DATA="D:/datasets/CardioBreak_Data"
 #   make detector FFPP_DATASET="D:/datasets/faceforensics_c23" -> Combine both corpora
 #   make bootstrap FFPP_DATASET="D:/datasets/faceforensics_c23" -> Recompute CIs only
-#   make defense MAX_PAIRS=80 -> Compare M2 vs. spoof-aware ROCs from saved A-D attacks
+#   make defense MAX_PAIRS=80 -> Compare Step 2 vs. spoof-aware ROCs from saved A-D attacks
 #   make roadmap-evals -> Run the remaining real DFD modulation/compression evaluations
 # ============================================================================
 
@@ -88,7 +88,7 @@ help:
 	@echo "  make webcam      Start live webcam heart-rate monitor (POS/CHROM/Green + Open button)"
 	@echo "  make demo        Play the included attacked sample clips (Variants A-D) with Prev/Next"
 	@echo "  make compare     Compare the included fake clip with its Variant B attacked copy"
-	@echo "  make results     Print saved M1-M4 headline metrics from tracked docs/results JSONs"
+	@echo "  make results     Print saved Step 1-4 headline metrics from tracked docs/results JSONs"
 	@echo "  make figures     Open the saved PNG result charts in docs/figures"
 	@echo "  make ubfc        Run 8-subject UBFC heart-rate check using cached RGB signals"
 	@echo "  make rppg-clip   Run single-clip UBFC check on CLIP=$(CLIP) (RGB cache first)"
@@ -123,7 +123,7 @@ check-drive:
 
 # Copies up to 2 real/fake clip pairs and available attacked variants into
 # demo_assets/clips/ and the published PNG charts into demo_assets/figures/.
-# Writes normalized M1-M4 metrics and asset paths to demo_assets/manifest.json
+# Writes normalized Step 1-4 metrics and asset paths to demo_assets/manifest.json
 # for Acts 1-4; also ensures the Face Landmarker model is available locally.
 # Copies available DFD JSON weights into demo_assets/models/; optional refitting
 # is available via python -m ui.prepare_demo --export-detector --drive <path>.

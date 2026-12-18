@@ -151,7 +151,7 @@ until the corresponding evaluations have been run.
   seed/targets for both modes, and report paired successful counts and failures.
 - Keep results/outputs distinct and reject resuming one mode's results as another.
 - Verification: the pre-Variant-D baseline passed 146 tests with `PYTHONWARNINGS=error`;
-  the suite at the Step 3.1 milestone passed 162 tests, including 47 UI tests, with
+  the suite at the Step 3.1 checkpoint passed 162 tests, including 47 UI tests, with
   `PYTHONWARNINGS=error` and zero failures, skips, or Python warnings.
   All 27 source/test Python files compile, `git diff --check`
   passes, and browser smoke checks confirm the Relative/additive control and API
@@ -196,7 +196,7 @@ sidebands without HRV, seeded HRV spectral bands, peak normalization, FFV1 pulse
 recovery in both modulation modes, live harmonic recovery, and D API configuration.
 The default offline runner adds D to legacy A–C
 results; explicit per-variant seeds preserve waveform/dither pixels when a
-resumed call processes D alone. At the Step 3.2 milestone, `make test` passed
+resumed call processes D alone. At the Step 3.2 checkpoint, `make test` passed
 162 tests (47 UI) with
 `PYTHONWARNINGS=error` and zero failures, skips, or Python warnings. Native
 HTTP smoke verifies `/`, `/api/health`, D configuration in both modulation modes,
@@ -259,7 +259,7 @@ that a particular confidence interval excludes zero; report actual estimates.
   intermediates and Make result files stay separate from DFD-only runs.
 - Synthetic tests verify parsing, exact corpus matching, ID namespaces, explicit
   c23-root validation, pair removal on feature-extraction failure, frozen-fold
-  isolation and 1,000 valid M2/M3 bootstrap replicates from 20 synthetic components.
+  isolation and 1,000 valid Step 2/Step 3 bootstrap replicates from 20 synthetic components.
   The shared Drive has DFD/cache assets but not FF++; local G: is unmounted. The
   real run and CIs are pending a separate FF++ c23 dataset. Once available, use at
   least 20 usable components and report observed CIs rather than assuming they
@@ -273,7 +273,7 @@ Step 4.1's combined DFD+FF++ c23 evaluation.
 - Reproduce paired combined-cohort attacks and CIs with the same pair cap:
   `make attack FFPP_DATASET="<c23 root>" MAX_PAIRS=80 MAX_CLIPS=36`, then
   `make bootstrap FFPP_DATASET="<c23 root>" MAX_PAIRS=80`. Bootstrap rebuilds the
-  frozen clean fold and recomputes the M2/M3 component intervals only; it skips
+  frozen clean fold and recomputes the Step 2/Step 3 component intervals only; it skips
   corneal, H.264, window and UBFC sweeps.
 - FF++ IDs are sequence IDs. Verifying person-level disjointness for repeated
   people across sequences additionally requires identity metadata.
@@ -295,7 +295,7 @@ Implementation status: `spoof_defense.py` extracts a non-skin perimeter control
 trace to its own cache (`SPOOF_DEFENSE_CACHE_VERSION = 1`) and adds ten features:
 skin/perimeter cardiac log-power ratio and coherence, hemoglobin-vector residual
 per skin ROI plus the mean, and fundamental/second-harmonic log-power ratio per
-ROI plus the mean. It aligns the extra features with the original M2-51 features.
+ROI plus the mean. It aligns the extra features with the original Step 2 51-feature set.
 `evaluate_spoof_aware_models` fits the 51-feature baseline and 61-feature
 augmented detector on the same connected-identity folds; saved attacks are
 scored only on their held-out identities, replacing scores only for corresponding
