@@ -1,17 +1,17 @@
 # ============================================================================
 # CardioBreak Makefile
 # Short presentation and workflow shortcuts for running CardioBreak locally,
-# streaming datasets from Google Drive (G:), viewing results, and testing.
+# viewing results, testing, and running pipelines on a downloaded dataset.
 #
 # Quick start:
 #   make help       -> Show this menu of commands
-#   make prepare    -> Copy Drive clips & figures into demo_assets/ for `make ui`
 #   make ui         -> Launch the Live Forensic Lab web UI (http://localhost:8000)
 #   make ui UI_ARGS="--no-browser --port 8001" -> Override console CLI options
 #   make webcam     -> Open live webcam heart-rate monitor
-#   make demo       -> Stream attacked deepfake playlist with < Prev / Next >
-#   make results    -> Print saved Colab metrics cleanly in the terminal
-#   make figures    -> Open the 5 saved PNG charts in File Explorer
+#   make demo       -> Play the included attacked sample clips with < Prev / Next >
+#   make compare    -> Compare the included fake clip with its attacked copy
+#   make prepare    -> Copy dataset clips & figures into demo_assets/ for `make ui`
+#   make figures    -> Open the saved PNG charts in docs/figures
 #   make test       -> Run all 175 offline tests (ResourceWarning/FutureWarning = error)
 #   make test-ui    -> Verify all 47 UI/API/pipeline tests (all Python warnings = error)
 #   make test-h264  -> Verify real H.264 playback, telemetry & temporary-file cleanup
@@ -19,7 +19,7 @@
 # Overriding settings from the terminal:
 #   make demo METHOD=chrom
 #   make attack MAX_CLIPS=10
-#   make ubfc DRIVE_DATA="H:/My Drive/CardioBreak_Data"
+#   make detector DRIVE_DATA="D:/datasets/CardioBreak_Data"
 #   make detector FFPP_DATASET="D:/datasets/faceforensics_c23" -> Combine both corpora
 #   make bootstrap FFPP_DATASET="D:/datasets/faceforensics_c23" -> Recompute CIs only
 #   make defense MAX_PAIRS=80 -> Compare M2 vs. spoof-aware ROCs from saved A-D attacks
@@ -31,11 +31,13 @@
 # live demo), or fall back to the active python on PATH.
 ifeq ($(OS),Windows_NT)
   PYTHON := $(if $(wildcard .venv/Scripts/python.exe),.venv/Scripts/python.exe,python)
-  DRIVE_DATA ?= G:/My Drive/CardioBreak_Data
 else
   PYTHON := $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
-  DRIVE_DATA ?= data
 endif
+
+# Dataset bundle root used only by dataset-dependent targets (DFD + UBFC).
+# Download the datasets from their official sources; see README "Datasets & Sources".
+DRIVE_DATA ?= data/step42
 
 # Shared model weights and default options used by the commands below.
 MODEL      ?= models/face_landmarker.task
@@ -84,15 +86,15 @@ help:
 	@echo "                   Act 4 Codec: Fast JPEG Sim or Real H.264 yuv420p (uploads)"
 	@echo "                   Act 3 Variants A/B/C/D; Additive (default) or Relative modulation"
 	@echo "  make webcam      Start live webcam heart-rate monitor (POS/CHROM/Green + Open button)"
-	@echo "  make demo        Stream available attacked deepfake samples with Prev/Next buttons"
-	@echo "  make compare     Switch between 1 original deepfake and its fake-pulse copy"
-	@echo "  make results     Print saved M1-M4 experiment metrics from Google Drive JSONs"
-	@echo "  make figures     Open the 5 saved PNG result charts from Google Drive"
+	@echo "  make demo        Play the included attacked sample clips (Variants A-D) with Prev/Next"
+	@echo "  make compare     Compare the included fake clip with its Variant B attacked copy"
+	@echo "  make results     Print saved M1-M4 experiment metrics from experiment result JSONs"
+	@echo "  make figures     Open the saved PNG result charts in docs/figures"
 	@echo "  make ubfc        Run 8-subject UBFC heart-rate check using cached RGB signals"
 	@echo "  make rppg-clip   Run single-clip UBFC check on CLIP=$(CLIP) (RGB cache first)"
-	@echo "  make stage-roadmap-data  Stage original UBFC 6-gt and inspect supplied Drive"
+	@echo "  make stage-roadmap-data  Stage original UBFC 6-gt into data/step42 (legacy helper)"
 	@echo "  make ubfc-original      Rerun the original UBFC 6-gt recording"
-	@echo "  make detector    Run deepfake detector using cached Drive ROI signals"
+	@echo "  make detector    Run deepfake detector using cached ROI signals"
 	@echo "                   Optional: FFPP_DATASET=<c23 root> for DFD + FF++ evaluation"
 	@echo "  make attack      Run quick adversarial pulse attack on MAX_CLIPS=$(MAX_CLIPS) clips"
 	@echo "                   MODULATION=additive or multiplicative; AMPLITUDE=$(AMPLITUDE)"
@@ -110,10 +112,10 @@ help:
 	@echo "  make clean       Remove local __pycache__ and temporary local cache files"
 	@echo ""
 
-# Verifies $(DRIVE_DATA) exists before running Drive-dependent targets so a
-# missing Google Drive mount prints one readable setup tip instead of a traceback.
+# Verifies $(DRIVE_DATA) exists before running dataset-dependent targets so a
+# missing dataset folder prints one readable setup tip instead of a traceback.
 check-drive:
-	@"$(PYTHON)" -c "import pathlib, sys; p = pathlib.Path(sys.argv[1]); p.is_dir() or sys.exit('\n[CardioBreak] Data folder not found: ' + str(p) + '\n  Tip: Mount Google Drive (Stream files) so CardioBreak_Data appears at G:/My Drive/CardioBreak_Data (README Option A),\n       or override DRIVE_DATA=<path> (e.g. make prepare DRIVE_DATA=H:/CardioBreak_Data).\n')" "$(DRIVE_DATA)"
+	@"$(PYTHON)" -c "import pathlib, sys; p = pathlib.Path(sys.argv[1]); p.is_dir() or sys.exit('\n[CardioBreak] Data folder not found: ' + str(p) + '\n  Tip: Download DFD and UBFC from their official sources (README \"Datasets & Sources\") and place them in data/step42,\n       or override DRIVE_DATA=<path to your CardioBreak_Data folder>.\n')" "$(DRIVE_DATA)"
 
 # ----------------------------------------------------------------------------
 # 2. LIVE VISUAL DEMOS (Best for Live Presentation)
@@ -143,34 +145,35 @@ ui:
 webcam:
 	"$(PYTHON)" webcam_demo.py --model "$(MODEL)" --method "$(METHOD)" --window "$(WINDOW)"
 
-# Plays available pre-generated lossless attacked deepfakes stored on Google Drive
-# (variant_a, variant_b, variant_c, variant_d) as an interactive playlist.
+# Plays the included attacked preview clips (samples/attacked/variant_a..d.mp4)
+# as an interactive playlist.
 # Lets you show the audience how attacked fakes display a clear ~60-80 BPM pulse.
 # Window controls: '< Prev' / 'Next >' (or 'p' / 'n') switch clips live.
-demo: check-drive
-	"$(PYTHON)" webcam_demo.py --video "$(DRIVE_DATA)/injected_samples" --model "$(MODEL)" --method "$(METHOD)" --window "$(WINDOW)"
+demo:
+	"$(PYTHON)" webcam_demo.py --video "samples/attacked" --model "$(MODEL)" --method "$(METHOD)" --window "$(WINDOW)"
 
 # Opens a 2-video comparison playlist in the live viewer:
-#   [1/2] The original unmodified deepfake from dfd_dataset
-#   [2/2] Its pulse-injected Variant B copy from injected_samples
+#   [1/2] The original unmodified deepfake (samples/fake)
+#   [2/2] Its pulse-injected Variant B preview copy (samples/attacked)
 # Click 'Next >' (or press 'n') during playback to compare their SNR & waveform.
-compare: check-drive
-	"$(PYTHON)" -c "from pathlib import Path; from webcam_demo import run_webcam_demo; d = Path(r'$(DRIVE_DATA)'); orig = next((d / 'dfd_dataset').rglob('*16_28__kitchen_still__U757192N*')); atk = d / 'injected_samples/variant_b/DFD_manipulated_sequences__DFD_manipulated_sequences__16_28__kitchen_still__U757192N_variant_b.mkv'; run_webcam_demo(video_path=[str(orig), str(atk)], model_path=r'$(MODEL)', method=r'$(METHOD)', window_sec=float('$(WINDOW)'))"
+compare:
+	"$(PYTHON)" webcam_demo.py --video "samples/fake/16_28__kitchen_still__U757192N.mp4" "samples/attacked/variant_b.mp4" --model "$(MODEL)" --method "$(METHOD)" --window "$(WINDOW)"
 
 # ----------------------------------------------------------------------------
 # 3. VIEWING SAVED RESULTS & PLOTS (Instant, No Re-computation)
 # ----------------------------------------------------------------------------
 
-# Reads your saved Drive experiment files (m2_results.json, m3_results.json,
-# m4_results.json) and prints clean headline numbers to the terminal.
+# Reads saved experiment files (m2_results.json, m3_results.json,
+# m4_results.json) from $(DRIVE_DATA)/cache and prints headline numbers.
 results: check-drive
 	"$(PYTHON)" -c "import json; from pathlib import Path; c = Path(r'$(DRIVE_DATA)/cache'); m2 = json.loads((c / 'm2_results.json').read_text()) if (c / 'm2_results.json').is_file() else {}; m3 = json.loads((c / 'm3_results.json').read_text()) if (c / 'm3_results.json').is_file() else {}; m4 = json.loads((c / 'm4_results.json').read_text()) if (c / 'm4_results.json').is_file() else {}; print('=== DETECTOR (Step 2) ==='); [print(f'  {k}: ROC-AUC={v[\"video_roc_auc\"]:.4f} | Acc={v[\"video_accuracy\"]:.4f}') for k, v in m2.get('models', {}).items()]; print('=== ATTACK BYPASS (Step 3) ==='); [print(f'  {v}: Bypass={d[\"bypass_rate\"]*100:.1f}% | AUC {d[\"clean_video_roc_auc\"]:.4f} -> {d[\"attacked_video_roc_auc\"]:.4f} | PSNR={d[\"mean_psnr_db\"]:.2f} dB') for v, d in m3.get('variants', {}).items()]; print('=== CORNEAL STUDY (Step 4A) ==='); cs = m4.get('corneal_study', {}); cs and print(f'  Median iris={cs.get(\"median_iris_width_px\",0):.1f} px | IoU AUC={cs.get(\"iou_roc_auc\",0):.4f} | NCC AUC={cs.get(\"ncc_roc_auc\",0):.4f}'); print('=== UBFC 15s MAE (Step 1) ==='); um = m4.get('ubfc', {}).get('windows', {}).get('15s', {}).get('methods', {}); [print(f'  {alg}: {stat[\"point_estimate\"]:.2f} BPM [{stat[\"ci_low\"]:.2f}, {stat[\"ci_high\"]:.2f}]') for alg, stat in um.items()]"
 
-# Opens the Google Drive figures folder containing the 5 saved PNG charts:
+# Opens the published figures folder containing the saved PNG charts
+# (docs/figures is tracked in Git, so this works on a fresh clone):
 #   fig1_m1_hr_ci.png, fig2_m2_ablation.png, fig3_m3_attack_collapse.png,
-#   fig4_m4_bitrate_sweep.png, fig5_m4_window_corneal.png
-figures: check-drive
-	"$(PYTHON)" -c "import os, subprocess, sys; p = r'$(DRIVE_DATA)/figures'; os.startfile(os.path.normpath(p)) if sys.platform.startswith('win') else subprocess.run(['xdg-open', p])"
+#   fig4_m4_bitrate_sweep.png, fig5_m4_window_corneal.png, fig6_defense_roc.png
+figures:
+	"$(PYTHON)" -c "import os, subprocess, sys; p = r'docs/figures'; os.startfile(os.path.normpath(p)) if sys.platform.startswith('win') else subprocess.run(['xdg-open', p])"
 
 # ----------------------------------------------------------------------------
 # 4. RUNNING THE PIPELINE STEPS ON STREAMED DATA
@@ -182,7 +185,7 @@ figures: check-drive
 ubfc: check-drive
 	"$(PYTHON)" -c "import json; from forensics_benchmark import evaluate_ubfc_dataset; res = evaluate_ubfc_dataset(r'$(DRIVE_DATA)/ubfc_rppg', model_path=r'$(MODEL)', cache_dir='cache/ubfc_signals', rgb_cache_dir=r'$(DRIVE_DATA)/cache/rgb_signals', results_path='cache/ubfc_results.json'); print(json.dumps(res['windows'], indent=2))"
 
-# Step 1 (Single Clip): Reuses portable v3 RGB traces from Drive for one UBFC
+# Step 1 (Single Clip): Reuses portable v3 RGB traces for one UBFC
 # recording (default CLIP=6-gt), then checks FFT heart rate against ground truth.
 # On a cache miss, extracts raw AVI locally with MediaPipe refreshed every 500
 # frames and writes only to the local cache/rgb_signals/ directory.
@@ -201,7 +204,7 @@ ubfc-original:
 # Coherence, Coherence+PLV, and Coherence+PLV+MultiBandPivot features.
 # SVM probabilities use explicit sigmoid calibration; fold_classifiers records
 # reduced calibration folds or the logistic fallback on tiny training splits.
-# Reuses cached ROI signals from Drive and writes output to cache/detector_results.json.
+# Reuses cached ROI signals from $(DRIVE_DATA) and writes output to cache/detector_results.json.
 detector: check-drive
 	"$(PYTHON)" -c "from deepfake_detector import run_deepfake_detector; run_deepfake_detector(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', model_path=r'$(MODEL)', cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', results_path=r'$(DETECTOR_RESULTS)', max_pairs=$(MAX_PAIRS), $(FFPP_ARG))"
 
@@ -229,7 +232,7 @@ roadmap-evals:
 
 # Step 4: Runs the full forensics benchmark locally (corneal study, H.264
 # compression sweep, 10s vs 30s window sweep, UBFC CIs, and PNG plots).
-# Reads cached Drive results/signals where available and writes locally to cache/ and figures/.
+# Reads cached results/signals from $(DRIVE_DATA) where available and writes locally to cache/ and figures/.
 benchmark: check-drive
 	"$(PYTHON)" -c "from forensics_benchmark import run_forensics_benchmark; run_forensics_benchmark(dataset_root=r'$(DRIVE_DATA)/dfd_dataset', ubfc_root=r'$(DRIVE_DATA)/ubfc_rppg', model_path=r'$(MODEL)', ubfc_rgb_cache_dir=r'$(DRIVE_DATA)/cache/rgb_signals', roi_cache_dir=r'$(DRIVE_DATA)/cache/m2_roi_signals', detector_results_path=r'$(DRIVE_DATA)/cache/m2_results.json', attack_results_path=r'$(BENCHMARK_ATTACK_RESULTS)', benchmark_cache_dir=r'$(BENCHMARK_CACHE)', results_path=r'$(BENCHMARK_RESULTS)', detector_max_pairs=$(MAX_PAIRS), figures_dir='figures', $(FFPP_ARG))"
 
@@ -274,6 +277,6 @@ test-h264:
 	"$(PYTHON)" -W error::ResourceWarning -m unittest tests.test_ui.TestH264Stress tests.test_forensics_benchmark.TestBitrateWindowAndPlots.test_reencode_h264_landmark_cache_and_plots -v
 
 # Cleans local temporary caches and Python bytecode inside D:\CardioBreak.
-# Safe to run anytime: never modifies source files, models/, or Google Drive (G:).
+# Safe to run anytime: never modifies source files, models/, or downloaded datasets.
 clean:
 	"$(PYTHON)" -c "import pathlib, shutil; [shutil.rmtree(p, ignore_errors=True) for p in [*pathlib.Path('.').rglob('__pycache__'), pathlib.Path('cache')]]; [p.unlink() for p in pathlib.Path('data/injected_samples').rglob('*.mkv')]"

@@ -1,6 +1,6 @@
 # UBFC-rPPG Dataset Directory
 
-Place local UBFC-rPPG recordings here, or stream `G:/My Drive/CardioBreak_Data/ubfc_rppg` (see top-level [README.md](../../README.md)).
+Place local UBFC-rPPG recordings here. Download the dataset from the official source: <https://sites.google.com/view/ybenezeth/ubfcrppg> (see top-level [README.md](../../README.md#datasets--sources)).
 
 ### Supported Layouts
 

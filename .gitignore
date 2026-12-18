@@ -1,4 +1,4 @@
-# Byte-compiled / optimized / DLL files
+﻿# Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
 *$py.class
@@ -104,6 +104,10 @@ data/step42/
 *.joblib
 *.npy
 *.npz
+
+# Keep the small demo clips in samples/ tracked despite the *.mp4 rule above.
+!samples/
+!samples/**/*.mp4
 
 # Outputs, Caches & Reports
 cache/

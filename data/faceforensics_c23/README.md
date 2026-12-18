@@ -1,6 +1,6 @@
 # Deepfake Dataset Directory (DFD / FaceForensics++ c23)
 
-This directory is the default local dataset path (`data/faceforensics_c23`), or you can stream the prepared Google Drive dataset via `G:/My Drive/CardioBreak_Data/dfd_dataset` (see top-level [README.md](../../README.md)).
+This directory is the default local dataset path (`data/faceforensics_c23`), or place the downloaded dataset bundle under `data/step42` / any folder passed as `DRIVE_DATA` (see top-level [README.md](../../README.md#datasets--sources)). Download FaceForensics++ / DFD from the official source: <https://github.com/ondyari/FaceForensics> (follow the request form linked in `dataset/README.md`).
 
 ### Supported Folder Layouts
 
@@ -28,7 +28,7 @@ Every manipulated video connects a `source_id` and a `target_id`. To prevent ide
 
 For combined evaluation, pass both roots to
 `deepfake_detector.discover_multicorpus_dataset(dfd_root, ffpp_root)` or use
-`make benchmark FFPP_DATASET="<FF++ c23 root>"` with the DFD Drive mounted.
+`make benchmark FFPP_DATASET="<FF++ c23 root>"` with the DFD dataset available under `DRIVE_DATA` (default `data/step42`).
 `003_017.mp4` is matched to the original target sequence `003.mp4` within FF++;
 DFD retains its target/scene matching. Corpus prefixes (`dfd_`, `ffpp_`) are
 applied before graph splitting, and mixed raw/c40 copies are excluded.

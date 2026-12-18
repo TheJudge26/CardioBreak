@@ -37,10 +37,11 @@ CardioBreak/
 │   ├── figures/             # Published PNG figures embedded in REPORT.md
 │   └── UPGRADE_ROADMAP.md   # Phase 1–4 implementation status and remaining research runs
 ├── demo_assets/             # Generated local presenter pack (`make prepare`, ignored by Git)
+├── samples/                 # Small demo clips included in the repo (real/fake pair + Variants A-D previews)
 ├── models/
 │   ├── face_landmarker.task
 │   └── dfd_detector.json    # Portable trained 51-feature DFD classifier
-├── data/                   # Local placeholder folders (optional; Drive streaming supported)
+├── data/                   # Local dataset placeholders (optional; see "Datasets & Sources")
 │   ├── ubfc_rppg/
 │   ├── faceforensics_c23/
 │   └── injected_samples/
@@ -74,43 +75,53 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-### 2. Prepare Demo Assets & Start the Console
+### 2. Run Locally (Included Samples, No Dataset Needed)
+
+The repo ships a small `samples/` folder (about 17 MB) with a matched real/fake DFD pair and four attacked preview clips (Variants A–D). See [`samples/README.md`](samples/README.md) for the file list and source attribution.
 
 ```powershell
-# (Optional, when Google Drive is mounted) Populate demo_assets/ with sample DFD/attacked
-# clips, the 5 published PNG figures, and manifest.json for Acts 1-4:
-make prepare
-# or: .venv\Scripts\python.exe -m ui.prepare_demo --drive "G:/My Drive/CardioBreak_Data"
-
 # Local real-time Live Forensic Lab web console (http://localhost:8000)
-# Works even without demo_assets/ using your live webcam or uploaded local video clips
+# Upload a clip from samples/, use your webcam, or drag in any local video
 make ui
 # Optional CLI overrides (also useful for automated HTTP smoke checks):
 make ui UI_ARGS="--no-browser --port 8001"
 # or Windows: .venv\Scripts\python.exe -m ui  |  Linux/macOS: .venv/bin/python -m ui
 
-# Classic OpenCV webcam heart-rate monitor (uses .venv automatically if present)
-make webcam
-# or: python webcam_demo.py --method pos
+# Classic OpenCV viewer with the included samples
+make demo      # play samples/attacked/variant_a..d.mp4 with Next/Prev
+make compare   # original fake vs. its Variant B attacked copy
+
+# Or launch the viewer directly on any video or folder
+python webcam_demo.py --video samples/attacked --method pos
+python webcam_demo.py --method pos   # live webcam
 
 # Run all offline tests (no datasets or camera required)
 make test
 # or Windows: .venv\Scripts\python.exe -W error::ResourceWarning -W error::FutureWarning -m unittest discover -s tests -v
 ```
 
-`make prepare` reads the mounted `CardioBreak_Data` folder and copies up to two matched real/fake clip pairs plus available attacked variants into `demo_assets/clips/`, copies the published PNG charts into `demo_assets/figures/`, and writes asset paths and normalized M1–M4 metrics to `demo_assets/manifest.json`. It also copies available portable detector weights into `demo_assets/models/dfd_detector.json` and downloads the Face Landmarker model if missing. This local pack lets you disconnect Drive before presenting. The generated pack stays out of Git; the report's five published charts are kept separately in `docs/figures/`.
+`make ui`, `make webcam`, `make demo`, `make compare`, and `make test` work on a fresh clone with no dataset download.
 
-For a different mount, run `make prepare DRIVE_DATA="H:/My Drive/CardioBreak_Data"`. The direct CLI also accepts `--max-pairs 3` to include more examples and `--no-download-model` to skip model preparation. Verify a prepared pack with:
+Optional: if you have downloaded the datasets and prepared a `CardioBreak_Data` folder (see [Datasets & Sources](#datasets--sources)), you can build the full `demo_assets/` presentation pack:
+
+```powershell
+make prepare DRIVE_DATA="path/to/CardioBreak_Data"
+# or: .venv\Scripts\python.exe -m ui.prepare_demo --drive "path/to/CardioBreak_Data"
+```
+
+`make prepare` copies up to two matched real/fake clip pairs plus available attacked variants into `demo_assets/clips/`, copies the published PNG charts into `demo_assets/figures/`, and writes asset paths and normalized M1–M4 metrics to `demo_assets/manifest.json`. It also copies available portable detector weights into `demo_assets/models/dfd_detector.json` and downloads the Face Landmarker model if missing. The generated pack stays out of Git; the report's five published charts are kept separately in `docs/figures/`.
+
+The direct CLI also accepts `--max-pairs 3` to include more examples and `--no-download-model` to skip model preparation. Verify a prepared pack with:
 
 ```powershell
 .venv\Scripts\python.exe -m ui.prepare_demo --check-only
 ```
 
-Drive-dependent Make targets check `DRIVE_DATA` first and print a setup tip if the folder is missing. `make ui`, `make webcam`, and `make test` work without a Drive mount.
+Dataset-dependent Make targets check `DRIVE_DATA` first and print a setup tip if the folder is missing.
 
 ### Combined DFD + FaceForensics++ evaluation (Upgrade Step 4.1)
 
-`make detector` and `make benchmark` use the DFD dataset on Drive by default.
+`make detector` and `make benchmark` read the DFD dataset from `DRIVE_DATA` (override it to point at your downloaded dataset bundle; see [Datasets & Sources](#datasets--sources)).
 To include a separately downloaded FaceForensics++ c23 dataset, pass its root:
 
 ```powershell
@@ -147,9 +158,10 @@ rerunning the corneal, H.264, window, or UBFC sweeps. `make attack` and
 
 The loader uses FF++ sequence IDs from filenames. Establishing disjoint people
 across repeated sequences would additionally require person-identity metadata.
-The supplied Drive was inventoried and contains DFD, UBFC, caches, figures and
-injected samples, but no FF++ c23 corpus. Real combined-corpus measurements and
-revised CIs therefore remain pending an approved FF++ c23 download.
+The evaluation dataset bundle used for this project was inventoried and contains
+real DFD, UBFC, caches, figures and injected samples, but no FF++ c23 corpus.
+Real combined-corpus measurements and revised CIs therefore remain pending an
+approved FF++ c23 download.
 
 ### Spoof-aware counter-defense (Upgrade Step 4.2)
 
@@ -188,7 +200,7 @@ pruned attack files as skipped samples, and writes
 `cache/spoof_defense_results.json` and `figures/fig6_defense_roc.png`.
 
 **Step 4.2 is complete with a negative defense result.** The real run on the
-supplied Drive data generated all 144 A-D attacks. Requiring usable matched
+staged DFD cohort generated all 144 A-D attacks. Requiring usable matched
 partners leaves 116 clean clips (58 real, 58 fake; 335 windows) and 35 attacked
 targets per variant on the same five identity folds. Clean AUC rises from
 `0.6837` to `0.6959`, but attacked AUC changes are mixed and every paired 95%
@@ -319,8 +331,8 @@ The console loads the pack's `models/dfd_detector.json` first, then the project 
 To copy another exported model or rebuild it from cached DFD traces:
 
 ```powershell
-.venv\Scripts\python.exe -m ui.prepare_demo --drive "G:/My Drive/CardioBreak_Data" --detector-weights "models/dfd_detector.json"
-.venv\Scripts\python.exe -m ui.prepare_demo --drive "G:/My Drive/CardioBreak_Data" --export-detector
+.venv\Scripts\python.exe -m ui.prepare_demo --drive "path/to/CardioBreak_Data" --detector-weights "models/dfd_detector.json"
+.venv\Scripts\python.exe -m ui.prepare_demo --drive "path/to/CardioBreak_Data" --export-detector
 # Optional cache override: --roi-cache "path/to/m2_roi_signals"
 ```
 
@@ -338,53 +350,61 @@ Fresh SVM runs can produce different probabilities and metrics from the former l
 Inside the viewer window, you can use either mouse clicks or keyboard shortcuts:
 - **`< Prev` / `Next >`** (`p` / `n`, `Backspace` / `Space`): Switch between videos in a folder or playlist.
 - **`Mode: POS` / `CHROM` / `Green`** (`m`): Cycle pulse extraction algorithms live (Green is the raw green-channel baseline).
-- **`Open`** (`o`): Open a file dialog to pick any local or Google Drive video clip.
+- **`Open`** (`o`): Open a file dialog to pick any local video clip.
 - **Quit** (`q`, `ESC`, or window `[X]` button): Exit cleanly.
 
 ---
 
-## Option A: Stream Datasets & Results from Google Drive (Recommended for PC)
+## Datasets & Sources
 
-Instead of downloading gigabytes of video files permanently to your hard drive, you can mount the shared **CardioBreak Google Drive** folder virtually on Windows and stream individual clips or precomputed caches on demand:
+Datasets are **not** included in this repository (only the small `samples/` clips are). You do not need any dataset to run the web console, the viewer, the included samples, or the offline tests. Download the original data from their official sources only if you want to re-extract features or rerun experiments.
 
-**Shared Dataset & Cache Folder:** https://drive.google.com/drive/folders/1FOFKjwQAWsqsZ958UAOtzy1g_iSNugil
+| Dataset | Used for | Official source |
+|---|---|---|
+| **Google DeepFakeDetection (DFD)**, part of FaceForensics++ | Step 2 detector training/evaluation, Step 3/4 attacks and stress tests | <https://github.com/ondyari/FaceForensics> (follow the dataset request form linked in `dataset/README.md`) |
+| **FaceForensics++ c23** (optional) | Combined-corpus evaluation and CIs | <https://github.com/ondyari/FaceForensics> (same request form) |
+| **UBFC-rPPG** | Step 1 heart-rate MAE validation only | <https://sites.google.com/view/ybenezeth/ubfcrppg> |
 
-### How Streaming Works
-1. **Add to Your Drive:** Open the Google Drive link above, right-click **`CardioBreak_Data`** $\to$ **Organize** $\to$ **Add shortcut to Drive** $\to$ **My Drive**.
-2. **Install & Configure Streaming:**
-   - Install **Google Drive for desktop** and sign in.
-   - Click the Google Drive tray icon $\to$ **Settings** ⚙️ $\to$ **Preferences** $\to$ **Google Drive** $\to$ choose **Stream files** (not *Mirror files*) $\to$ **Save**.
-   - Google Drive mounts as a virtual drive letter (usually `G:\My Drive\CardioBreak_Data`). Files take almost zero permanent disk space and download on demand only when opened.
-3. **Run Immediately Using `make` Shortcuts:**
-   ```powershell
-   # Populate demo_assets/ (sample clip pairs, PNG figures, and manifest.json) for make ui
-   make prepare
+Please cite the original dataset papers and follow each dataset's terms of use.
 
-   # View available attacked deepfake samples (Variants A-D when prepared) with Next/Prev buttons
-   make demo
+### Expected local layout
 
-   # Compare an unmodified deepfake clip vs. its pulse-injected Variant B copy
-   make compare
+Point `DRIVE_DATA` at a folder with this layout (the old project scripts use `data/step42` locally):
 
-   # Print all saved experiment numbers (M1-M4) directly in the terminal
-   make results
+```text
+<DRIVE_DATA>/
+├── dfd_dataset/
+│   ├── DFD_original sequences/
+│   │   └── 06__kitchen_still.mp4
+│   └── DFD_manipulated_sequences/
+│       └── 06_15__kitchen_still__QRCD27P8.mp4
+├── ubfc_rppg/
+│   └── 6-gt/
+│       ├── vid.avi
+│       └── gtdump.xmp          # or gtdump.txt / ground_truth.txt
+├── injected_samples/           # optional lossless FFV1 attack outputs (large)
+└── cache/                      # optional pre-extracted RGB/ROI traces and result JSONs
+```
 
-   # Open the 5 pre-generated PNG figures in File Explorer
-   make figures
-   ```
-   *(If Windows mounted Google Drive on a different drive letter, override `DRIVE_DATA`, e.g. `make demo DRIVE_DATA="H:/My Drive/CardioBreak_Data"`.)*
+`data/ubfc_rppg/README.md`, `data/faceforensics_c23/README.md`, and `data/injected_samples/README.md` document the supported folder layouts. The 122-clip DFD cohort in the published results comes from a quality-gated subset of the supplied DFD pairs; with only the raw official download, rerunning the full pipeline will regenerate caches and may produce a different sample count unless the same clips are filtered.
 
-### Why Cached Commands Run Fast Over Streaming
-- The Drive folder already stores pre-extracted `.npz` skin RGB traces (`cache/rgb_signals`, `cache/m2_roi_signals`, `cache/m3_roi_signals_a08`) and JSON outputs (`cache/m2_results.json`, `cache/m3_results.json`, `cache/m4_results.json`).
-- Commands like **`make ubfc`**, **`make rppg-clip`**, **`make detector`**, **`make attack`**, **`make results`**, and **`make figures`** reuse those lightweight caches without downloading gigabytes of raw video.
-- **Tip:** Uncached raw video extraction still streams large files frame-by-frame through MediaPipe and is faster inside Google Colab (`Option B`). `make rppg-clip` checks the existing RGB caches before opening the AVI.
+### Running pipeline commands on local data
+
+```powershell
+# Point Make targets at your downloaded / staged dataset folder
+make detector DRIVE_DATA="D:/datasets/CardioBreak_Data"
+make benchmark DRIVE_DATA="D:/datasets/CardioBreak_Data"
+
+# Single UBFC clip evaluation
+make rppg-clip CLIP=6-gt DRIVE_DATA="D:/datasets/CardioBreak_Data"
+```
+
+Precomputed caches and JSON result files were local working artifacts and are not tracked in Git; the audited published results and figures live in `REPORT.md`, `docs/figures/`, and `docs/results/`, and the portable 51-feature model is tracked at `models/dfd_detector.json`.
 
 ### Single-Clip UBFC Evaluation
 
 ```powershell
-make rppg-clip CLIP=6-gt
-# Different Drive mount:
-make rppg-clip CLIP=6-gt DRIVE_DATA="H:/My Drive/CardioBreak_Data"
+make rppg-clip CLIP=6-gt DRIVE_DATA="data/step42"
 ```
 
 The command checks the local cache's video/model size and timestamp fingerprints first, then searches `$(DRIVE_DATA)/cache/rgb_signals` by video byte size. This reuses complete v3 RGB/motion caches created on Colab despite different paths and timestamps. A portable cache hit reads the source file's metadata and ground truth without decoding the AVI or loading/downloading the Face Landmarker model. Portable entries are read without rewriting them. Corrupt entries, incompatible versions, and ambiguous duplicate video sizes are skipped.
@@ -397,52 +417,49 @@ Both `get_video_rgb_signals` and `evaluate_ubfc_clip` accept optional `rgb_cache
 from rppg_core import evaluate_ubfc_clip
 
 metrics = evaluate_ubfc_clip(
-    "G:/My Drive/CardioBreak_Data/ubfc_rppg/6-gt/vid.avi",
+    "data/step42/ubfc_rppg/6-gt/vid.avi",
     "models/face_landmarker.task",
-    "G:/My Drive/CardioBreak_Data/ubfc_rppg/6-gt/gtdump.xmp",
-    rgb_cache_dir="G:/My Drive/CardioBreak_Data/cache/rgb_signals",
+    "data/step42/ubfc_rppg/6-gt/gtdump.xmp",
+    rgb_cache_dir="data/step42/cache/rgb_signals",
 )
 ```
 
 Direct calls to `extract_video_rgb_signals` can set keyword-only `landmarker_reset_interval` to another positive frame count, or `None` to disable resets for fresh-extraction comparisons. Cache versions stay `3` (RGB), `2` (detector ROI), and `1` (landmarks). UBFC remains a heart-rate evaluation dataset.
 
-The original roadmap's `6-gt` recording was rerun from the supplied Drive data
-using the portable RGB cache. It produced 13 windows: Green MAE `8.043 BPM`,
-CHROM `3.680 BPM`, and POS `3.559 BPM`. The source fingerprints and complete
-result are in `cache/roadmap/ubfc_6_gt_result.json`; UBFC is not mixed into DFD
-classification.
+The original roadmap's `6-gt` recording was rerun from the staged
+`data/step42` copy using the portable RGB cache. It produced 13 windows:
+Green MAE `8.043 BPM`, CHROM `3.680 BPM`, and POS `3.559 BPM`. The source
+fingerprints and complete result are in `cache/roadmap/ubfc_6_gt_result.json`;
+UBFC is not mixed into DFD classification.
 
 ---
 
-## Option B: Run Full Dataset Pipelines in Google Colab
+## Run Full Dataset Pipelines in Google Colab
 
-For large-scale uncached runs on cloud CPUs/GPUs, mount Google Drive directly in Colab:
+For large-scale uncached runs on cloud CPUs/GPUs, upload the downloaded dataset bundle to Colab (or mount your own Drive) and point the paths at it:
 
 ```python
-from google.colab import drive
-drive.mount("/content/drive")
-
 import sys
 sys.path.insert(0, "/content/CardioBreak")
 
-DRIVE_DATA = "/content/drive/MyDrive/CardioBreak_Data"
+DATA_ROOT = "/content/CardioBreak_Data"  # your downloaded DFD + UBFC bundle
 
 from deepfake_detector import run_deepfake_detector
 from pulse_attacker import run_pulse_attack
 from forensics_benchmark import run_forensics_benchmark
 
-# Example: run benchmark & write updated PNG plots back to Drive
+# Example: run the benchmark and write updated PNG plots
 summary = run_forensics_benchmark(
-    dataset_root=f"{DRIVE_DATA}/dfd_dataset",
-    ubfc_root=f"{DRIVE_DATA}/ubfc_rppg",
+    dataset_root=f"{DATA_ROOT}/dfd_dataset",
+    ubfc_root=f"{DATA_ROOT}/ubfc_rppg",
     model_path="/content/CardioBreak/models/face_landmarker.task",
-    ubfc_rgb_cache_dir=f"{DRIVE_DATA}/cache/rgb_signals",
-    roi_cache_dir=f"{DRIVE_DATA}/cache/m2_roi_signals",
-    detector_results_path=f"{DRIVE_DATA}/cache/m2_results.json",
-    attack_results_path=f"{DRIVE_DATA}/cache/m3_results.json",
-    benchmark_cache_dir=f"{DRIVE_DATA}/cache/m4",
-    results_path=f"{DRIVE_DATA}/cache/m4_results.json",
-    figures_dir=f"{DRIVE_DATA}/figures",
+    ubfc_rgb_cache_dir=f"{DATA_ROOT}/cache/rgb_signals",
+    roi_cache_dir=f"{DATA_ROOT}/cache/m2_roi_signals",
+    detector_results_path=f"{DATA_ROOT}/cache/m2_results.json",
+    attack_results_path=f"{DATA_ROOT}/cache/m3_results.json",
+    benchmark_cache_dir=f"{DATA_ROOT}/cache/m4",
+    results_path=f"{DATA_ROOT}/cache/m4_results.json",
+    figures_dir=f"{DATA_ROOT}/figures",
 )
 ```
 
@@ -455,16 +472,16 @@ Run `make help` anytime to see every shortcut defined in [Makefile](Makefile):
 | Command | Description | Default / Options |
 |---|---|---|
 | `make help` | Show available commands in terminal | Default goal |
-| `make prepare` | Prepare clip pairs, PNG figures, metrics manifest & available DFD JSON weights | `DRIVE_DATA="G:/My Drive/CardioBreak_Data"` |
+| `make prepare` | Prepare clip pairs, PNG figures, metrics manifest & available DFD JSON weights | `DRIVE_DATA="path/to/CardioBreak_Data"` (optional; see Datasets & Sources) |
 | `make ui` | Launch local real-time laptop-camera web UI (`http://localhost:8000`) | Browser `getUserMedia` + WebSocket; `UI_ARGS="--no-browser --port 8001"` overrides CLI options |
 | `make webcam` | Live webcam BPM monitor | `METHOD=pos` (`chrom`, `green`), `WINDOW=10` |
-| `make demo` | Stream available attacked deepfake samples (Variants A-D when prepared) | `DRIVE_DATA="G:/My Drive/CardioBreak_Data"` |
-| `make compare` | Side-by-side playlist: original fake vs. injected fake | Toggle via `Next >` (`n`) |
+| `make demo` | Play the included attacked sample clips (Variants A-D) | `samples/attacked`; no dataset needed |
+| `make compare` | Side-by-side playlist: unmodified fake vs. its Variant B attacked copy | `samples/fake/...mp4` vs. `samples/attacked/variant_b.mp4` |
 | `make results` | Print saved Step 1–4 summary metrics in terminal | Reads `$(DRIVE_DATA)/cache/*.json` |
-| `make figures` | Open saved PNG charts folder | Opens `$(DRIVE_DATA)/figures` |
+| `make figures` | Open the saved PNG charts folder | Opens `docs/figures` |
 | `make ubfc` | Run 8-subject UBFC evaluation with 95% CIs | Reuses `rgb_signals` cache |
-| `make rppg-clip` | Evaluate one UBFC recording using RGB caches first; refresh tracker on extraction | `CLIP=6-gt`, Drive `cache/rgb_signals` |
-| `make stage-roadmap-data` | Stage the original UBFC `6-gt` recording and inspect supplied Drive availability | Writes local `data/step42` and `cache/roadmap/data_availability.json` |
+| `make rppg-clip` | Evaluate one UBFC recording using RGB caches first; refresh tracker on extraction | `CLIP=6-gt`, `$(DRIVE_DATA)/cache/rgb_signals` |
+| `make stage-roadmap-data` | Legacy helper that stages the original UBFC `6-gt` recording (uses the old Drive helper `gdown`) | Writes local `data/step42` and `cache/roadmap/data_availability.json` |
 | `make ubfc-original` | Rerun the original UBFC `6-gt` recording from staged data | Heart-rate MAE only; writes `cache/roadmap/ubfc_6_gt_result.json` |
 | `make detector` | Run 5-fold identity-disjoint deepfake detector | `MAX_PAIRS=80`, reuses `m2_roi_signals` |
 | `make attack` | Run adversarial pulse injection bypass test | `MAX_CLIPS=2`, `MODULATION=additive` or `multiplicative`, `AMPLITUDE=0.8` |
@@ -478,7 +495,7 @@ Run `make help` anytime to see every shortcut defined in [Makefile](Makefile):
 | `make test-ui` | Run all `47` UI/API/pipeline tests (all Python warnings = error) | Covers modulation, Variant D recovery, source-switch races, WebSocket/MJPEG streams, trained scoring, H.264 and cleanup |
 | `make test-fast` | Run `16` benchmark & live demo UI tests | Quick check |
 | `make test-h264` | Run `6` focused real H.264, playback, cleanup & cancellation checks | Uses bundled FFmpeg; no datasets needed |
-| `make clean` | Clean local `__pycache__`, `cache/`, local test `.mkv`s | Never touches `G:` |
+| `make clean` | Clean local `__pycache__`, `cache/`, local test `.mkv`s | Never touches downloaded datasets |
 
 Step 4.2 can save compact aligned feature archives before each temporary FFV1
 attack video is removed, keeping storage bounded to one source clip's A–D
@@ -499,6 +516,7 @@ Missing archives trigger regeneration when resuming an attack with
 
 **Direct Python examples (without `make`):**
 ```powershell
+python webcam_demo.py --video samples/attacked --method pos --loop
 python webcam_demo.py --video "path/to/video_or_folder" --method pos --loop
 python webcam_demo.py --video clip1.mp4 clip2.mkv
 python -W error::ResourceWarning -W error::FutureWarning -m unittest discover -s tests -v
