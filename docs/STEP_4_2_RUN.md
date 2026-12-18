@@ -5,12 +5,11 @@ paired component confidence intervals, audit and Figure 6 are complete. This
 clean-only 61-feature model does not demonstrate improved attack resistance on
 the evaluated DFD cohort.
 
-The 2026-12-09 run uses the supplied public
-[CardioBreak_Data Drive](https://drive.google.com/drive/folders/1FOFKjwQAWsqsZ958UAOtzy1g_iSNugil).
+The 2026-12-09 run used the project's CardioBreak_Data folder.
 Its DFD inventory contains 3,432 source videos. The existing seeded pair selector
 (`max_pairs=80`, `n_splits=5`, `seed=42`) chose 160 sources, which were downloaded
 without transcoding (1.255 GiB). Each source byte size matches its original v2
-ROI cache. Transfer records include the Drive ID, local path, byte size and SHA-256.
+ROI cache. Transfer records include the source folder ID, local path, byte size and SHA-256.
 
 The source cohort is staged in `data/step42/dfd_dataset`; local copies of the
 existing ROI caches are in `data/step42/cache/m2_roi_signals`. The frozen baseline
