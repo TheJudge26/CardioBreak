@@ -39,7 +39,7 @@ make ui        # Live Forensic Lab -> http://localhost:8000 (upload any clip fro
 make demo      # OpenCV viewer: play the four attacked sample clips (Variants A-D)
 make compare   # OpenCV viewer: original fake vs. its Variant B attacked copy
 make webcam    # Live webcam heart-rate monitor
-make test      # All 175 offline tests (no dataset or camera needed)
+make test      # All 176 offline tests (no dataset or camera needed)
 ```
 
 Without `make`:
@@ -56,7 +56,7 @@ Other handy commands:
 make results   # Print a summary of the tracked results in docs/results/
 make figures   # Open the published charts in docs/figures/
 make test-ui   # 47 UI/API/pipeline tests
-make test-fast # 16 benchmark and viewer tests
+make test-fast # 17 benchmark and viewer tests
 make help      # List all commands
 ```
 
@@ -118,7 +118,7 @@ CardioBreak/
 │   ├── results/            # Audited result JSON files
 │   └── STEP_*.md           # Detailed run records
 ├── data/                   # Empty placeholder folders + dataset layout notes
-├── tests/                  # 175 offline tests
+├── tests/                  # 176 offline tests
 ├── REPORT.md               # Full technical report (start here for details)
 ├── Makefile                # Convenience commands (`make help`)
 └── requirements.txt

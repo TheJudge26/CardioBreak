@@ -12,7 +12,7 @@
 #   make compare    -> Compare the included fake clip with its attacked copy
 #   make prepare    -> Copy dataset clips & figures into demo_assets/ for `make ui`
 #   make figures    -> Open the saved PNG charts in docs/figures
-#   make test       -> Run all 175 offline tests (ResourceWarning/FutureWarning = error)
+#   make test       -> Run all 176 offline tests (ResourceWarning/FutureWarning = error)
 #   make test-ui    -> Verify all 47 UI/API/pipeline tests (all Python warnings = error)
 #   make test-h264  -> Verify real H.264 playback, telemetry & temporary-file cleanup
 #
@@ -105,9 +105,9 @@ help:
 	@echo "  make bootstrap   Recompute 1,000 component-bootstrap CIs without stress sweeps"
 	@echo "  make defense     Compare 51 vs. 61 features on identical clean/A-D cohorts"
 	@echo "                   Paired identity-component CIs: DEFENSE_BOOTSTRAPS=$(DEFENSE_BOOTSTRAPS)"
-	@echo "  make test        Run all 175 offline tests (ResourceWarning/FutureWarning = error)"
+	@echo "  make test        Run all 176 offline tests (ResourceWarning/FutureWarning = error)"
 	@echo "  make test-ui     Run all 47 UI, API and frame pipeline tests (warnings = error)"
-	@echo "  make test-fast   Run the 16 benchmark + demo viewer tests"
+	@echo "  make test-fast   Run the 17 benchmark + demo viewer tests"
 	@echo "  make test-h264   Run 6 focused H.264 playback, telemetry and cleanup checks"
 	@echo "  make clean       Remove local __pycache__ and temporary local cache files"
 	@echo ""
@@ -266,7 +266,7 @@ test:
 test-ui:
 	"$(PYTHON)" -W error -m unittest tests.test_ui -v
 
-# Focused suite: runs the 16 benchmark, corpus evaluation and demo viewer tests.
+# Focused suite: runs the 17 benchmark, corpus evaluation and demo viewer tests.
 test-fast:
 	"$(PYTHON)" -W error::ResourceWarning -m unittest tests/test_forensics_benchmark.py -v
 
