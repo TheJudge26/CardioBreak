@@ -4,34 +4,39 @@ Small, ready-to-play clips included so a fresh clone can try CardioBreak without
 
 ## Matched real / fake pairs (DFD, 1920×1080, 24 fps)
 
-Each fake is matched to the real video of its target actor in the same scene. Fake filenames follow `<source>_<target>__<scene>__<id>.mp4`.
+Every clip in `samples/real/` has its matching fake in `samples/fake/` with the **same filename prefix** (and vice versa). The fake is the deepfake of that real clip's target actor in the same scene.
 
-| Scene | Real clip (`samples/real/`) | Fake clip (`samples/fake/`) | Pair size |
-|---|---|---|---|
-| `kitchen_still` | `16__kitchen_still.mp4` (5.2 MB, 34 s) | `16_28__kitchen_still__U757192N.mp4` (5.0 MB, 33 s) | 10.2 MB |
-| `secret_conversation` | `24__secret_conversation.mp4` (3.3 MB, 22 s) | `19_24__secret_conversation__DL7X7M6I.mp4` (1.2 MB, 7 s) | 4.4 MB |
-| `talking_against_wall` | `01__talking_against_wall.mp4` (3.3 MB, 36 s) | `09_01__talking_against_wall__O8HNNX43.mp4` (3.8 MB, 41 s) | 7.2 MB |
-| `kitchen_still` | `10__kitchen_still.mp4` (5.8 MB, 37 s) | `22_10__kitchen_still__J2HR5HKH.mp4` (4.9 MB, 34 s) | 10.6 MB |
+| Pair | Scene | Real clip (`samples/real/`) | Fake clip (`samples/fake/`) | Original DFD files |
+|---|---|---|---|---|
+| `01` | `kitchen_still` | `01_kitchen_still_real.mp4` (5.2 MB, 34 s) | `01_kitchen_still_fake.mp4` (5.0 MB, 33 s) | `16__kitchen_still.mp4` → `16_28__kitchen_still__U757192N.mp4` |
+| `02` | `secret_conversation` | `02_secret_conversation_real.mp4` (3.3 MB, 22 s) | `02_secret_conversation_fake.mp4` (1.2 MB, 7 s) | `24__secret_conversation.mp4` → `19_24__secret_conversation__DL7X7M6I.mp4` |
+| `03` | `talking_against_wall` | `03_talking_against_wall_real.mp4` (3.3 MB, 36 s) | `03_talking_against_wall_fake.mp4` (3.8 MB, 41 s) | `01__talking_against_wall.mp4` → `09_01__talking_against_wall__O8HNNX43.mp4` |
+| `04` | `kitchen_still` | `04_kitchen_still_real.mp4` (5.8 MB, 37 s) | `04_kitchen_still_fake.mp4` (4.9 MB, 34 s) | `10__kitchen_still.mp4` → `22_10__kitchen_still__J2HR5HKH.mp4` |
 
 ## Attacked previews (Variants A–D)
 
 `samples/attacked/variant_a.mp4`, `variant_b.mp4`, `variant_c.mp4`, `variant_d.mp4` — 1.7 MB each, 1280×720, 24 fps, 15 s.
 
-These are viewing copies of the `16_28__kitchen_still__U757192N` fake with the Variant A (sine), B (HRV drift), C (per-patch jitter), and D (arterial harmonic + breathing) pulse injections.
+These are viewing copies of the pair `01` fake (`01_kitchen_still_fake.mp4`) with the Variant A (sine), B (HRV drift), C (per-patch jitter), and D (arterial harmonic + breathing) pulse injections.
 
-Total sample folder: **~39 MB** (8 real/fake clips + 4 attacked previews).
+Total sample folder: **~39 MB** (4 real + 4 fake + 4 attacked previews = 12 clips).
 
 ## Use them
 
 ```powershell
-# Play the four attacked previews in the OpenCV viewer (p / n to switch clips)
+# Compare any real clip with its fake opposite (p / n switches clips)
+python webcam_demo.py --video samples/real/01_kitchen_still_real.mp4 samples/fake/01_kitchen_still_fake.mp4 --method pos
+python webcam_demo.py --video samples/real/02_secret_conversation_real.mp4 samples/fake/02_secret_conversation_fake.mp4 --method pos
+
+# Play all real clips, or all fake clips
+python webcam_demo.py --video samples/real --method pos
+python webcam_demo.py --video samples/fake --method pos
+
+# Play the four attacked previews
 python webcam_demo.py --video samples/attacked --method pos
 
-# Compare the unmodified fake with its Variant B attacked copy
-python webcam_demo.py --video samples/fake/16_28__kitchen_still__U757192N.mp4 samples/attacked/variant_b.mp4 --method pos
-
-# Play all fake clips in a row
-python webcam_demo.py --video samples/fake --method pos
+# Compare the unmodified pair-01 fake with its Variant B attacked copy
+python webcam_demo.py --video samples/fake/01_kitchen_still_fake.mp4 samples/attacked/variant_b.mp4 --method pos
 
 # Web console: upload any of these files in Acts 1-4
 make ui

@@ -476,7 +476,7 @@ Run `make help` anytime to see every shortcut defined in [Makefile](Makefile):
 | `make ui` | Launch local real-time laptop-camera web UI (`http://localhost:8000`) | Browser `getUserMedia` + WebSocket; `UI_ARGS="--no-browser --port 8001"` overrides CLI options |
 | `make webcam` | Live webcam BPM monitor | `METHOD=pos` (`chrom`, `green`), `WINDOW=10` |
 | `make demo` | Play the included attacked sample clips (Variants A-D) | `samples/attacked`; no dataset needed |
-| `make compare` | Side-by-side playlist: unmodified fake vs. its Variant B attacked copy | `samples/fake/...mp4` vs. `samples/attacked/variant_b.mp4` |
+| `make compare` | Side-by-side playlist: unmodified fake vs. its Variant B attacked copy | `samples/fake/01_kitchen_still_fake.mp4` vs. `samples/attacked/variant_b.mp4` |
 | `make results` | Print saved Step 1–4 summary metrics in terminal | Reads `$(DRIVE_DATA)/cache/*.json` |
 | `make figures` | Open the saved PNG charts folder | Opens `docs/figures` |
 | `make ubfc` | Run 8-subject UBFC evaluation with 95% CIs | Reuses `rgb_signals` cache |

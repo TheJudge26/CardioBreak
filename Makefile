@@ -157,7 +157,7 @@ demo:
 #   [2/2] Its pulse-injected Variant B preview copy (samples/attacked)
 # Click 'Next >' (or press 'n') during playback to compare their SNR & waveform.
 compare:
-	"$(PYTHON)" webcam_demo.py --video "samples/fake/16_28__kitchen_still__U757192N.mp4" "samples/attacked/variant_b.mp4" --model "$(MODEL)" --method "$(METHOD)" --window "$(WINDOW)"
+	"$(PYTHON)" webcam_demo.py --video "samples/fake/01_kitchen_still_fake.mp4" "samples/attacked/variant_b.mp4" --model "$(MODEL)" --method "$(METHOD)" --window "$(WINDOW)"
 
 # ----------------------------------------------------------------------------
 # 3. VIEWING SAVED RESULTS & PLOTS (Instant, No Re-computation)
